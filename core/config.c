@@ -68,6 +68,7 @@ void vjo_config_defaults(VjoConfig *c)
     c->toggle_button = VJO_TRIGGER_FRONT_DOUBLE_TAP;
     c->subtitle_button = VJO_TRIGGER_SELECT_R;
     c->ocr_mode = VJO_OCR_ON_PRESS;
+    c->history = 0;
     vjo_snprintf(c->anki_deck, sizeof(c->anki_deck), "Default");
     vjo_snprintf(c->anki_note_type, sizeof(c->anki_note_type), "Lapis");
     vjo_snprintf(c->anki_tags, sizeof(c->anki_tags), "vita-jp-overlay");
@@ -420,6 +421,13 @@ static void set_kv(VjoConfig *c, const char *key, const char *val)
         }
     } else if ((d = anki_field_index(key)) >= 0) {
         set_str(c, key, val, c->anki_field[d], sizeof(c->anki_field[d]));
+    } else if (vjo_ieq(key, "history_file")) {
+        if (vjo_ieq(val, "on"))
+            c->history = 1;
+        else if (vjo_ieq(val, "off"))
+            c->history = 0;
+        else
+            warn(c, "%s: invalid value '%s'", key, val);
     } else if (vjo_ieq(key, "log_file")) {
         if (vjo_ieq(val, "on"))
             c->log_file = 1;

@@ -36,4 +36,9 @@ size_t vjo_vn_png_size(const VjoVnLayout *l);
  * PNG's size, or 0 if cap is too small. */
 size_t vjo_vn_png(const char *utf8, const VjoVnLayout *l, int center, uint8_t *work, uint8_t *out, size_t cap);
 
+/* The same picture as vjo_vn_png, compressed (about a tenth of the size).
+ * With out == NULL it only returns the size to allocate; call it again with
+ * a buffer of that size. work as for vjo_vn_png. Returns 0 on failure. */
+size_t vjo_vn_png_z(const char *utf8, const VjoVnLayout *l, int center, uint8_t *work, uint8_t *out, size_t cap);
+
 #endif

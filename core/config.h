@@ -43,6 +43,7 @@ typedef struct {
     int ocr_mode;             /* VJO_OCR_* */
     char log_host[64];        /* "" = UDP log off */
     int log_file;             /* 0/1 */
+    int history;              /* 0/1: append each translation to ux0:data/VitaJPOverlay/history.txt */
     char anki_host[64];       /* see vjo_anki_endpoint */
     char anki_deck[128];
     char anki_note_type[64];
