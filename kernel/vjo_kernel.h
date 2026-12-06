@@ -42,6 +42,7 @@ typedef struct {
 
     /* per-game capture buffer (see buffers.c) */
     SceUID mem_uid;
+    uint32_t raw_cap;       /* bytes allocated for raw (full size, or a quarter of it) */
     uint8_t *raw;           /* A8B8G8R8, crop_h rows of raw_stride bytes */
     volatile int alloc_status;
     volatile int watch_screen; /* sample frames for changes: only once subtitles were used */

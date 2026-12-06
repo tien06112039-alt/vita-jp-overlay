@@ -101,6 +101,15 @@ static int fmt_supported(uint32_t fmt)
     return fmt == FMT_A8B8G8R8 || fmt == FMT_A2B10G10R10 || fmt == FMT_BGRA5551;
 }
 
+/* Average of four A8B8G8R8 pixels (alpha 0xFF). */
+static uint32_t avg4(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    uint32_t r = (a & 0xFF) + (b & 0xFF) + (c & 0xFF) + (d & 0xFF);
+    uint32_t gr = ((a >> 8) & 0xFF) + ((b >> 8) & 0xFF) + ((c >> 8) & 0xFF) + ((d >> 8) & 0xFF);
+    uint32_t bl = ((a >> 16) & 0xFF) + ((b >> 16) & 0xFF) + ((c >> 16) & 0xFF) + ((d >> 16) & 0xFF);
+    return 0xFF000000u | ((bl >> 2) << 16) | ((gr >> 2) << 8) | (r >> 2);
+}
+
 /* Copies the region (or, for a VJO_CAPTURE_FULL request, the whole frame)
  * of a game frame into g.raw (A8B8G8R8, raw_stride bytes per row), and the
  * region's signature into g.capture_sig. Game context only (display or pad
@@ -108,8 +117,8 @@ static int fmt_supported(uint32_t fmt)
 int capture_copy(uintptr_t base, uint32_t pitch, uint32_t fmt, uint32_t w, uint32_t h)
 {
     static SceneAcc acc;
-    static uint8_t tmp[VJO_MAX_W * 4];
-    uint32_t x, y, cw, ch, bpp, stride;
+    static uint8_t tmp[VJO_MAX_W * 4], rowa[VJO_MAX_W * 4], rowb[VJO_MAX_W * 4];
+    uint32_t x, y, cw, ch, ow, oh, bpp, stride;
     int full = g.capture_full;
 
     if (!g.raw)
@@ -125,9 +134,43 @@ int capture_copy(uintptr_t base, uint32_t pitch, uint32_t fmt, uint32_t w, uint3
         capture_compute_crop(w, h, &x, &y, &cw, &ch);
         scene_acc_begin(&acc, &g.capture_sig, cw, ch);
     }
-    g.crop_w = cw;
-    g.crop_h = ch;
-    stride = g.raw_stride = cw * 4;
+
+    /* A small buffer (the full block could not be allocated, buffers.c):
+     * keep the capture at half the width and height. The signature is still
+     * computed from the full-size rows, so scene detection is unchanged. */
+    ow = cw;
+    oh = ch;
+    if ((uint64_t)cw * ch * 4 > g.raw_cap) {
+        ow = cw >> 1;
+        oh = ch >> 1;
+    }
+    if (!ow || !oh || (uint64_t)ow * oh * 4 > g.raw_cap)
+        return VJO_ERR_NO_MEMORY;
+    g.crop_w = ow;
+    g.crop_h = oh;
+    stride = g.raw_stride = ow * 4;
+
+    if (ow != cw) {
+        for (uint32_t r = 0; r < oh; r++) {
+            uint32_t *d = (uint32_t *)(g.raw + r * stride);
+            const uint32_t *a = (const uint32_t *)rowa, *b = (const uint32_t *)rowb;
+            if (read_row(rowa, tmp, base + ((y + 2 * r) * pitch + x) * bpp, cw, fmt) < 0 ||
+                read_row(rowb, tmp, base + ((y + 2 * r + 1) * pitch + x) * bpp, cw, fmt) < 0)
+                return VJO_ERR_COPY;
+            if (!full) {
+                scene_acc_row(&acc, 2 * r, a);
+                scene_acc_row(&acc, 2 * r + 1, b);
+            }
+            for (uint32_t i = 0; i < ow; i++)
+                d[i] = avg4(a[2 * i], a[2 * i + 1], b[2 * i], b[2 * i + 1]);
+        }
+        if (!full && (ch & 1)) { /* the odd last row only feeds the signature */
+            if (read_row(rowa, tmp, base + ((y + ch - 1) * pitch + x) * bpp, cw, fmt) < 0)
+                return VJO_ERR_COPY;
+            scene_acc_row(&acc, ch - 1, (const uint32_t *)rowa);
+        }
+        return 0;
+    }
 
     for (uint32_t row = 0; row < ch; row++) {
         uint8_t *dst = g.raw + row * stride;
