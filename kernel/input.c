@@ -1,5 +1,5 @@
-/* Input: trigger detection (buttons polled from the worker thread, the rear
- * double tap sampled in the game's pad calls), hiding the trigger from the
+/* Input: trigger detection (buttons polled from the worker thread, the touch
+ * taps sampled in the game's pad calls), hiding the trigger from the
  * game, blocking all game input while the overlay is open, and the raw pad
  * for the shell (vjoPollInput). The pad calls also sample a static
  * framebuffer (display.c). */
@@ -72,11 +72,11 @@ static void fire_trigger(int k, uint32_t mask)
     ksceKernelSetEventFlag(g.evf, trig_events[k]);
 }
 
-/* The trigger set to the rear double tap, or -1. */
-static int rear_trigger(void)
+/* The trigger set to `which`, or -1. */
+static int trigger_slot(int which)
 {
     for (int k = 0; k < TRIG_COUNT; k++)
-        if (g.trigger[k] == VJO_TRIGGER_REAR_DOUBLE_TAP)
+        if (g.trigger[k] == which)
             return k;
     return -1;
 }
@@ -84,12 +84,14 @@ static int rear_trigger(void)
 /* Rear double tap. The back panel is read in the game's context, from its
  * pad calls (as reVita reads touch inside its ctrl hooks): on the device,
  * touch peeks from our worker thread (kernel process) never reported. */
+#define TOUCH_FRONT    0
 #define TOUCH_BACK     1
 #define TOUCH_INTERNAL 0x564A4F49u /* KTouchData.status of our own peek: the touch hooks pass it */
 #define REAR_SAMPLE_US 15000      /* at most one read per frame */
 #define TAP_MAX_US     250000
 #define TAP_GAP_US     350000
 #define TAP_MAX_MOVE   120
+#define TAP_NEAR       240 /* front panel units, half as many pixels */
 
 static volatile int rear_busy; /* pad calls can come from several game threads */
 /* Thread inside rear_sample's marked peek, else 0. The marker alone is not
@@ -97,66 +99,85 @@ static volatile int rear_busy; /* pad calls can come from several game threads *
  * initialise, which may hold a stale marker from our peek on that stack. */
 static volatile SceUID rear_peek_thid;
 static int64_t rear_sampled_us;
-static int rear_down, rear_taps;
-static int64_t rear_down_t, rear_up_t;
-static int16_t rear_x, rear_y;
+typedef struct {
+    int down, taps;
+    int64_t down_t, up_t;
+    int16_t x, y;
+} Tap;
 
-static void rear_double_tap(const KTouchData *t, int64_t now)
+static Tap rear_tap, front_tap;
+
+/* Two quick taps with one finger on a panel fire the trigger set to
+ * `which`. The second must land near the first on the front screen. */
+static void double_tap(Tap *s, int which, const KTouchData *t, int64_t now)
 {
     int down = t->reportNum > 0;
-    if (down && !rear_down) {
-        rear_down_t = now;
-        rear_x = t->report[0].x;
-        rear_y = t->report[0].y;
-        if (rear_taps && now - rear_up_t > TAP_GAP_US)
-            rear_taps = 0;
-    } else if (!down && rear_down) {
-        if (rear_taps < 0) {
-            rear_taps = 0; /* end of a drag */
-        } else if (now - rear_down_t < TAP_MAX_US) {
-            if (rear_taps == 1 && now - rear_up_t < TAP_GAP_US + TAP_MAX_US) {
-                int k = rear_trigger();
-                rear_taps = 0;
+    if (down && !s->down) {
+        int dx = t->report[0].x - s->x, dy = t->report[0].y - s->y;
+        if (s->taps && (now - s->up_t > TAP_GAP_US ||
+                        (which == VJO_TRIGGER_FRONT_DOUBLE_TAP && dx * dx + dy * dy > TAP_NEAR * TAP_NEAR)))
+            s->taps = 0;
+        s->down_t = now;
+        s->x = t->report[0].x;
+        s->y = t->report[0].y;
+        if (t->reportNum > 1)
+            s->taps = -1;
+    } else if (!down && s->down) {
+        if (s->taps < 0) {
+            s->taps = 0; /* end of a drag */
+        } else if (now - s->down_t < TAP_MAX_US) {
+            if (s->taps == 1 && now - s->up_t < TAP_GAP_US + TAP_MAX_US) {
+                int k = trigger_slot(which);
+                s->taps = 0;
                 if (k >= 0)
                     fire_trigger(k, 0);
             } else {
-                rear_taps = 1;
-                rear_up_t = now;
+                s->taps = 1;
+                s->up_t = now;
             }
         } else {
-            rear_taps = 0;
+            s->taps = 0;
         }
-    } else if (down && rear_down) {
-        int dx = t->report[0].x - rear_x, dy = t->report[0].y - rear_y;
-        if (dx * dx + dy * dy > TAP_MAX_MOVE * TAP_MAX_MOVE)
-            rear_taps = -1; /* a drag, not a tap: ignore until released */
+    } else if (down) {
+        int dx = t->report[0].x - s->x, dy = t->report[0].y - s->y;
+        if (t->reportNum > 1 || dx * dx + dy * dy > TAP_MAX_MOVE * TAP_MAX_MOVE)
+            s->taps = -1; /* not a one-finger tap: ignore until released */
     }
-    rear_down = down;
+    s->down = down;
+}
+
+/* Our own marked peek of a panel (it passes the touch hooks). */
+static int own_peek(uint32_t port, KTouchData *t)
+{
+    int n;
+    ksceTouchSetSamplingState(port, 1);
+    memset(t, 0, sizeof(*t));
+    t->status = TOUCH_INTERNAL;
+    rear_peek_thid = ksceKernelGetThreadId();
+    n = ksceTouchPeek(port, t, 1);
+    rear_peek_thid = 0;
+    return n;
 }
 
 /* Called from the ctrl hooks. Also while the overlay blocks input: the
- * marked peek bypasses the touch filter, so a double tap closes it. */
-static void rear_sample(void)
+ * marked peek bypasses the touch filter, so a tap closes it. */
+static void touch_sample(void)
 {
     KTouchData t;
     int64_t now;
-    int n;
-    if (rear_trigger() < 0 || g.game_pid <= 0 || !g.game_active ||
-        ksceKernelGetProcessId() != g.game_pid)
+    int rear = trigger_slot(VJO_TRIGGER_REAR_DOUBLE_TAP) >= 0;
+    int front = trigger_slot(VJO_TRIGGER_FRONT_DOUBLE_TAP) >= 0;
+    if ((!rear && !front) || g.game_pid <= 0 || !g.game_active || ksceKernelGetProcessId() != g.game_pid)
         return;
     if (!__sync_bool_compare_and_swap(&rear_busy, 0, 1))
         return;
     now = ksceKernelGetSystemTimeWide();
     if (now - rear_sampled_us >= REAR_SAMPLE_US) {
         rear_sampled_us = now;
-        ksceTouchSetSamplingState(TOUCH_BACK, 1);
-        memset(&t, 0, sizeof(t));
-        t.status = TOUCH_INTERNAL;
-        rear_peek_thid = ksceKernelGetThreadId();
-        n = ksceTouchPeek(TOUCH_BACK, &t, 1);
-        rear_peek_thid = 0;
-        if (n > 0)
-            rear_double_tap(&t, now);
+        if (rear && own_peek(TOUCH_BACK, &t) > 0)
+            double_tap(&rear_tap, VJO_TRIGGER_REAR_DOUBLE_TAP, &t, now);
+        if (front && own_peek(TOUCH_FRONT, &t) > 0)
+            double_tap(&front_tap, VJO_TRIGGER_FRONT_DOUBLE_TAP, &t, now);
     }
     __sync_lock_release(&rear_busy);
 }
@@ -290,7 +311,7 @@ static void filter_ctrl(int port, SceCtrlData *pad_data, int n, int negative)
     {                                                                        \
         int ret = TAI_CONTINUE(int, refs[idx], port, pad_data, count);       \
         /* game context (its pad call): */                                   \
-        rear_sample();                                                       \
+        touch_sample();                                                      \
         display_static_fb_sample();                                          \
         if (ret > 0)                                                         \
             filter_ctrl(port, pad_data, ret, negative);                            \
@@ -311,7 +332,7 @@ CTRL_HOOK(H_PEEK_POS_EXT2, peek_pos_ext2, 0)
 CTRL_HOOK(H_READ_POS_EXT2, read_pos_ext2, 0)
 
 /* Kernel touch exports receive kernel buffers (the user syscalls copy out
- * afterwards). Our own peek (rear_sample) is marked, made from the thread in
+ * afterwards). Our own peek (own_peek) is marked, made from the thread in
  * rear_peek_thid, and passes. */
 static int filter_touch(KTouchData *p, int ret)
 {

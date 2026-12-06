@@ -465,7 +465,7 @@ int module_start(SceSize argc, const void *args)
     (void)argc;
     (void)args;
     memset(&g, 0, sizeof(g));
-    g.trigger[TRIG_TOGGLE] = VJO_TRIGGER_L_R;
+    g.trigger[TRIG_TOGGLE] = VJO_TRIGGER_FRONT_DOUBLE_TAP;
     g.trigger[TRIG_SUBTITLE] = VJO_TRIGGER_SELECT_R;
     g.input_us32 = g.input_edge_us32 = (uint32_t)(ksceKernelGetSystemTimeWide() - 3600000000LL); /* none yet */
     g.evf = ksceKernelCreateEventFlag("VjoEvents", SCE_EVENT_WAITMULTIPLE, 0, NULL);
