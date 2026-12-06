@@ -73,6 +73,10 @@ static inline void font_px(int *ja, int *en)
     vjo_view_unlock();
 }
 
+/* vnimage.cpp: draws utf8 as a picture on plane, sized to it (*w x *h).
+ * Returns 0 if it can't (show unaccented text instead). */
+int vjo_vn_show(paf::ui::Widget *plane, const char *utf8, int px, int max_w, int max_h, int center, float *w, float *h);
+
 /* strip.cpp: the subtitles strip. One frame: the page is open while want
  * (closed otherwise) and rendered on a new strip_version. */
 void vjo_strip_frame(paf::Plugin *plugin, int want, unsigned version);

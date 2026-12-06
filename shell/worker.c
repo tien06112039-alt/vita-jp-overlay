@@ -720,8 +720,6 @@ static void activate_game(SceUID pid, const char *tid, int mode)
     sceClibSnprintf(title_id, sizeof(title_id), "%s", tid);
     vjo_title_name(pid, tid, name, sizeof(name)); /* "" for an unreadable title */
     vjo_anki_set_game(name);
-    if (mem_uid < 0)
-        mem_alloc();
     apply_config();
     push_region();
     backoff_note(&ocr_backoff, 0);

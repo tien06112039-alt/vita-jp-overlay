@@ -14,6 +14,8 @@
 
 extern "C" {
 #include "../core/utf.h"
+#include "../core/translate.h"
+#include "../core/vntext.h"
 }
 
 using namespace paf;
@@ -38,6 +40,10 @@ static int s_strip_px;
 static uint8_t s_mem_buf[(VJO_STRIP_MAX + 16) * sizeof(uint16_t) + 256]; /* the styled text */
 static VjoArena s_mem;
 static Plugin *s_plugin;
+/* A Vietnamese sentence is drawn as a picture instead of the Text. */
+static ui::Widget *s_strip_img;
+static float s_img_w, s_img_h;       /* img_h 0 = the Text is shown */
+static char s_vn[VJO_STRIP_MAX];
 /* Furigana: the readings (UTF-16 ranges of s_strip_u) and their texts. */
 static VjoStripRuby s_ruby[VJO_STRIP_RUBY_MAX];
 static int s_n_ruby;
@@ -172,8 +178,14 @@ static void strip_render(void)
     ruby_px = kind == VJO_STRIP_SENTENCE && g_view.strip_ruby_room ? ja / 2 : 0;
     text_changed = g_view.strip_text_seq != s_text_seq || px != s_strip_px || rgb != s_strip_rgb ||
                    ruby_px != s_ruby_px || s_fresh;
-    if (text_changed)
+    if (text_changed) {
+        s_vn[0] = '\0';
+        if (kind == VJO_STRIP_SENTENCE && vjo_vn_needed(g_view.strip_text)) {
+            sceClibSnprintf(s_vn, sizeof(s_vn), "%s", g_view.strip_text);
+            ruby_px = 0;
+        }
         vjo_styled_puts(&st, g_view.strip_text, rgb, px);
+    }
     if (text_changed || g_view.strip_ruby_seq != s_ruby_seq) {
         s_n_ruby = g_view.strip_n_ruby;
         sceClibMemcpy(s_ruby, g_view.strip_ruby, sizeof(s_ruby[0]) * (size_t)s_n_ruby);
@@ -192,8 +204,28 @@ static void strip_render(void)
         s_strip_len = st.len;
         s_strip_cut_lines = 0;
         ruby_hide();
-        if (s_strip_text)
+        s_img_h = 0.0f;
+        s_strip_h = 0.0f;
+        if (s_vn[0] && vjo_vn_show(s_strip_img, s_vn, px, (int)STRIP_BOX_W, SCREEN_H - 2 * (int)STRIP_PAD, 1,
+                                   &s_img_w, &s_img_h)) {
+            s_n_ruby = 0;
+            s_strip_text->Hide();
+            s_strip_img->Show();
+        } else if (s_strip_text) {
+            if (s_vn[0]) { /* no picture: unaccented beats "_" */
+                vjo_arena_reset(&s_mem);
+                vjo_tr_remove_accents(s_vn);
+                if (vjo_styled_init(&st, &s_mem, VJO_STRIP_MAX, 1) == 0) {
+                    vjo_styled_puts(&st, s_vn, rgb, px);
+                    sceClibMemcpy(s_strip_u, st.text, st.len * sizeof(uint16_t));
+                    s_strip_len = st.len;
+                }
+            }
+            if (s_strip_img)
+                s_strip_img->Hide();
+            s_strip_text->Show();
             strip_apply(s_strip_len);
+        }
     }
     if (s_strip_busy) {
         if (busy && kind == VJO_STRIP_SENTENCE) {
@@ -230,7 +262,8 @@ static uint32_t strip_line_start(uint32_t line)
 static void strip_fit(void)
 {
     uint32_t lines = 0;
-    float h = text_height(s_strip_text), sh, room = ruby_room(), avail = SCREEN_H - 2.0f * STRIP_PAD - room;
+    float h = s_img_h > 0.0f ? s_img_h : text_height(s_strip_text), sh, room = ruby_room(),
+          avail = SCREEN_H - 2.0f * STRIP_PAD - room;
     if (!s_strip_text || h <= 0.0f)
         return;
     if (h == s_strip_h) {
@@ -238,7 +271,7 @@ static void strip_fit(void)
             s_ruby_placed = ruby_place(h);
         return;
     }
-    if (h > avail && s_strip_text->GetLineCount(lines) >= 0 && lines > 1) {
+    if (s_img_h <= 0.0f && h > avail && s_strip_text->GetLineCount(lines) >= 0 && lines > 1) {
         uint32_t fit = s_strip_cut_lines ? s_strip_cut_lines - 1 : (uint32_t)((avail + room) / ((h + room) / (float)lines));
         uint32_t cut = fit ? strip_line_start(fit) : 0;
         if (cut > 1 && (s_strip_u[cut - 2] & 0xFC00) == 0xD800)
@@ -284,6 +317,10 @@ static void strip_open(Plugin *plugin)
     s_strip_box = s_strip_page->FindChild("vjo_strip_box");
     s_strip_text = (ui::Text *)s_strip_page->FindChild("vjo_strip_text");
     s_strip_busy = (ui::BusyIndicator *)s_strip_page->FindChild("vjo_strip_busy");
+    s_strip_img = s_strip_page->FindChild("vjo_strip_img");
+    s_img_h = 0.0f;
+    if (s_strip_img)
+        s_strip_img->Hide();
     if (s_strip_text) {
         s_strip_text->SetLayoutAttribute(graph::TextLayoutAttribute_WordWrap, true);
         s_strip_text->SetLayoutAttribute(graph::TextLayoutAttribute_Kinsoku, true);
@@ -302,6 +339,8 @@ static void strip_close(Plugin *plugin)
     s_strip = s_strip_box = NULL;
     s_strip_text = NULL;
     s_strip_busy = NULL;
+    s_strip_img = NULL;
+    s_img_h = 0.0f;
     s_strip_h = 0.0f;
     s_n_ruby_w = 0; /* closed with the page */
 }

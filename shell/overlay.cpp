@@ -29,6 +29,11 @@
 
 #include "paf_ui.h"
 
+extern "C" {
+#include "../core/translate.h"
+#include "../core/vntext.h"
+}
+
 using namespace paf;
 
 /* The paf text info classes have virtual destructors, whose deleting
@@ -43,7 +48,7 @@ void operator delete(void *p, unsigned int)
  * fits its text, 1..HEADER_MAX_LINES lines; the separator and the body follow
  * it, and the body keeps its bottom (shell/rco/vitajpoverlay.xml holds the
  * initial sizes: header 128, body 320). */
-#define HEADER_TOP 260.0f
+#define HEADER_TOP 268.0f
 #define HEADER_MAX_LINES 3
 #define HEADER_SEP_GAP 19.0f /* header bottom -> separator */
 #define SEP_BODY_GAP 17.0f   /* separator -> body top */
@@ -57,6 +62,8 @@ void operator delete(void *p, unsigned int)
 #define STICK_SCROLL_PX 0.12f /* per frame per unit of stick deflection */
 #define LAYOUT_RETRY_FRAMES 6 /* layout may land a frame or two after SetString */
 #define CLEAR_HOLD_US 1000000
+#define VN_TEXT_MAX 8192 /* bytes of UTF-8 drawn as a picture */
+#define VN_MAX_H 640     /* its height: the body scrolls past 320 */
 #define MAX_RANGES VJO_MAX_ENTRIES /* entries whose header highlight range is cached */
 
 enum { MODE_OVERLAY = 0, MODE_REGION = 1 };
@@ -70,10 +77,12 @@ struct Pane {
     float h;       /* box height */
     float scroll;  /* content y at the box top */
     float applied; /* last pos.y given to the Text; NOT_PLACED = place afresh */
+    ui::Widget *img;    /* picture shown instead of the Text (body only) */
+    float img_w, img_h; /* its size; img_h 0 = the Text is shown */
 };
 #define NOT_PLACED (-1e9f)
-static Pane s_header = {NULL, NULL, NULL, HEADER_H_INITIAL, 0.0f, NOT_PLACED};
-static Pane s_body = {NULL, NULL, NULL, BODY_H_INITIAL, 0.0f, NOT_PLACED};
+static Pane s_header = {NULL, NULL, NULL, HEADER_H_INITIAL, 0.0f, NOT_PLACED, NULL, 0.0f, 0.0f};
+static Pane s_body = {NULL, NULL, NULL, BODY_H_INITIAL, 0.0f, NOT_PLACED, NULL, 0.0f, 0.0f};
 static ui::Widget *s_separator, *s_band_mid;
 static ui::RichText *s_hint, *s_region_hint;
 static ui::Widget *s_panel, *s_region_layer, *s_region_rect;
@@ -107,12 +116,19 @@ static int64_t s_square_down_us;
 static int s_square_clear_armed;
 
 static uint8_t s_ui_mem[96 * 1024];
+static char s_vn[VN_TEXT_MAX]; /* translation to draw as a picture */
 static VjoArena s_ui;
 
 static void set_rich(ui::RichText *w, const char *s)
 {
     if (w)
         w->SetCText(s, sce_paf_strlen(s));
+}
+
+/* Height of what the pane shows. */
+static float pane_content_h(Pane *p)
+{
+    return p->img_h > 0.0f ? p->img_h : text_height(p->text);
 }
 
 /* Places the pane's Text so that content y = scroll is at the box's top.
@@ -122,20 +138,25 @@ static void set_rich(ui::RichText *w, const char *s)
  * (cheap) and only calls SetPos on a change. */
 static void pane_place(Pane *p)
 {
-    float h = text_height(p->text), y;
+    float h = pane_content_h(p), y;
     if (!p->text || h <= 0.0f)
         return;
     y = (p->h - h) / 2.0f + p->scroll;
+    if (p->img_h > 0.0f) /* whole pixels keep the picture sharp */
+        y = (float)(int)y;
     if (y != p->applied) {
         p->applied = y;
-        p->text->SetPos(0.0f, y, 0.0f);
+        if (p->img_h > 0.0f)
+            p->img->SetPos((float)(int)((p->img_w - BOX_W) / 2.0f), y, 0.0f);
+        else
+            p->text->SetPos(0.0f, y, 0.0f);
     }
 }
 
 /* Scrolls to content y, kept within the laid-out text. */
 static void pane_scroll_to(Pane *p, float y)
 {
-    float max = text_height(p->text) - p->h;
+    float max = pane_content_h(p) - p->h;
     if (y > max)
         y = max;
     if (y < 0.0f)
@@ -253,6 +274,15 @@ static void render(int new_content)
                 vjo_styled_puts(&body, "\n", VJO_RGB_DIM, en);
             vjo_styled_puts(&body, g_view.anki_status, rgb[k], en);
         }
+        s_vn[0] = '\0';
+        if (l && l->translation && !g_view.status[0] && !g_view.anki_status[0] && vjo_vn_needed(l->translation)) {
+            sceClibSnprintf(s_vn, sizeof(s_vn), "%s", l->translation);
+            for (int i = 0; i < g_view.n_warnings; i++) {
+                size_t n = sceClibStrnlen(s_vn, sizeof(s_vn));
+                sceClibSnprintf(s_vn + n, sizeof(s_vn) - n, "\nconfig.ini: %s", g_view.warnings[i]);
+            }
+            /* the Text below gets the unaccented fallback */
+        }
         if (l && l->translation) {
             if (body.len)
                 vjo_styled_puts(&body, "\n", VJO_RGB_DIM, en);
@@ -282,8 +312,30 @@ static void render(int new_content)
         s_hl_len = 0;
     }
     header_highlight();
-    if (have_body)
-        text_set(s_body.text, &body);
+    s_body.img_h = 0.0f;
+    if (s_vn[0] && vjo_vn_show(s_body.img, s_vn, ja, (int)BOX_W, VN_MAX_H, 0, &s_body.img_w, &s_body.img_h)) {
+        s_body.text->Hide();
+        s_body.img->Show();
+    } else {
+        if (s_body.img)
+            s_body.img->Hide();
+        if (s_body.text)
+            s_body.text->Show();
+        if (have_body) {
+            if (s_vn[0]) { /* no picture: unaccented beats "_" */
+                s_vn[0] = '\0';
+                vjo_styled_init(&body, &s_ui, BODY_UNITS, 1);
+                vjo_view_lock();
+                if (g_view.list && g_view.list->translation) {
+                    sceClibSnprintf(s_vn, sizeof(s_vn), "%s", g_view.list->translation);
+                    vjo_tr_remove_accents(s_vn);
+                    vjo_styled_puts(&body, s_vn, VJO_RGB_TEXT, ja);
+                }
+                vjo_view_unlock();
+            }
+            text_set(s_body.text, &body);
+        }
+    }
     pane_reset(&s_body);
 }
 
@@ -391,6 +443,10 @@ static void open_page(void)
     s_header.box = s_page->FindChild("vjo_header_box");
     s_body.view = s_page->FindChild("vjo_body_view");
     s_body.box = s_page->FindChild("vjo_body_box");
+    s_body.img = s_page->FindChild("vjo_body_img");
+    s_body.img_h = 0.0f;
+    if (s_body.img)
+        s_body.img->Hide();
     s_separator = s_page->FindChild("vjo_separator");
     s_band_mid = s_page->FindChild("vjo_band_mid");
     s_header.h = HEADER_H_INITIAL; /* the page opens with the RCO layout */
