@@ -6,6 +6,7 @@
 #include <psp2/kernel/threadmgr.h>
 
 #include "../core/regions.h"
+#include "../core/vntext.h"
 #include "shell.h"
 
 /* Memory: two result arenas (the overlay shows one while the network thread
@@ -379,6 +380,7 @@ static void apply_config(void)
 {
     vjo_config_load(&cfg, &scratch);
     vjo_log_configure(&cfg);
+    vjo_vn_set_format(cfg.text_image);
     vjo_strip_configure(subtitles, &cfg);
     vjo_anki_configure(&cfg);
     if (vjoSetTriggers(cfg.toggle_button, cfg.subtitle_button) < 0)

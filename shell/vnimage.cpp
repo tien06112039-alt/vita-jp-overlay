@@ -124,7 +124,7 @@ int vjo_vn_show_tiles(ui::Widget **planes, int n_planes, const char *utf8, int p
     int budget = s_budget;
     if (!announced) { /* in the log: tells which build is running */
         announced = 1;
-        vjo_log("text image: long texts drawn as stacked pictures (build tiles-1)");
+        vjo_log("text image: long texts drawn as stacked pictures (build tiles-2)");
     }
     if (n_planes > VJO_VN_TILES)
         n_planes = VJO_VN_TILES;
