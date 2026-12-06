@@ -3,7 +3,7 @@
 <resource version="0.1" type="normal" id="vitajpoverlay_plugin">
   <pagetable>
     <page id="vjo_page_overlay">
-      <!-- overlay panel: full screen, 90% black. Opaque bands drawn after the
+      <!-- overlay panel: full screen, 40% black. Bands (now invisible) drawn after the
            text boxes (later siblings draw on top) cover any text drawn
            outside them: above the header, between header and body, and in
            the hint footer. -->
@@ -17,7 +17,7 @@
              the box top) and scrolls it. Per-range size and color are set from
              code. -->
         <scroll_view style="vjo_style_view" w_sbar_v="vjo_header_sbar_v" w_sbar_h="vjo_header_sbar_h" id="vjo_header_view">
-          <layout_hint size="920, 128" pos="0, 196" />
+          <layout_hint size="920, 128" pos="0, 204" />
           <plane style="vjo_style_clear" id="vjo_header_box">
             <layout_hint size="920, 128" />
             <text style="vjo_style_plain" id="vjo_header">
@@ -38,6 +38,9 @@
             <text style="vjo_style_plain" id="vjo_body">
               <layout_hint adjust="1, 2" />
             </text>
+            <plane style="vjo_style_image" id="vjo_body_img">
+              <layout_hint size="2, 2" />
+            </plane>
           </plane>
           <scrollbar style="_common_default_style_scrollbar" id="vjo_body_sbar_v">
             <layout_hint size="0, 0" />
@@ -86,6 +89,9 @@
           <text style="vjo_style_plain" id="vjo_strip_text">
             <layout_hint adjust="1, 2" />
           </text>
+          <plane style="vjo_style_image" id="vjo_strip_img">
+            <layout_hint size="2, 2" />
+          </plane>
         </plane>
         <!-- the system's spinner, while a new sentence is recognized -->
         <busyindicator style="_common_style_busyindicator_8" texture="_common_texture_busy" id="vjo_strip_busy">
@@ -106,13 +112,13 @@
   </templatetable>
 
   <styletable>
-    <style_plane color="0, 0, 0, 0.9" planeobj="vjo_panel_obj" id="vjo_style_panel">
+    <style_plane color="0, 0, 0, 0.4" planeobj="vjo_panel_obj" id="vjo_style_panel">
       <planeobj id="vjo_panel_obj" />
     </style_plane>
-    <style_plane color="0, 0, 0, 0.88" planeobj="vjo_strip_obj" id="vjo_style_strip">
+    <style_plane color="0, 0, 0, 0.4" planeobj="vjo_strip_obj" id="vjo_style_strip">
       <planeobj id="vjo_strip_obj" />
     </style_plane>
-    <style_plane color="0.03, 0.03, 0.04, 1" planeobj="vjo_band_obj" id="vjo_style_band">
+    <style_plane color="0.03, 0.03, 0.04, 0" planeobj="vjo_band_obj" id="vjo_style_band">
       <planeobj id="vjo_band_obj" />
     </style_plane>
     <style_plane color="0, 0, 0, 0" planeobj="vjo_clear_obj" id="vjo_style_clear">
@@ -126,6 +132,9 @@
     </style_plane>
     <style_plane color="1, 0.82, 0.29, 0.35" planeobj="vjo_region_obj" id="vjo_style_region">
       <planeobj id="vjo_region_obj" />
+    </style_plane>
+    <style_plane color="1, 1, 1, 1" planeobj="vjo_image_obj" id="vjo_style_image">
+      <planeobj id="vjo_image_obj" />
     </style_plane>
     <style_scroll_view color="0, 0, 0, 0" sbar_v_margin="0, 0, 4" id="vjo_style_view" />
     <style_text textobj="vjo_plain_obj" id="vjo_style_plain">
