@@ -148,7 +148,7 @@ int vjo_vn_show_tiles(ui::Widget **planes, int n_planes, const char *utf8, int p
                 break;
             }
             t = all;
-            memmove(t.lines, all.lines + k, (size_t)n * sizeof(VjoVnLine));
+            ::memmove(t.lines, all.lines + k, (size_t)n * sizeof(VjoVnLine));
             t.n_lines = n;
             t.height = (n * t.line_h + 1) & ~1;
             t.truncated = all.truncated && k + n == all.n_lines;
