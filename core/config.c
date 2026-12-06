@@ -8,7 +8,7 @@
 #include "utf.h"
 
 static const char *const trigger_names[VJO_TRIGGER_COUNT] = {
-    "select", "start", "l+r", "select+l", "select+r", "rear_double_tap",
+    "select", "start", "l+r", "select+l", "select+r", "rear_double_tap", "front_double_tap",
 };
 
 const char *vjo_trigger_name(int trigger)
@@ -64,7 +64,7 @@ void vjo_config_defaults(VjoConfig *c)
     c->non_japanese_filter = VJO_FILTER_NONE;
     c->font_size_ja = 18;
     c->font_size_en = 14;
-    c->toggle_button = VJO_TRIGGER_L_R;
+    c->toggle_button = VJO_TRIGGER_FRONT_DOUBLE_TAP;
     c->subtitle_button = VJO_TRIGGER_SELECT_R;
     c->ocr_mode = VJO_OCR_ON_PRESS;
     vjo_snprintf(c->anki_deck, sizeof(c->anki_deck), "Default");
@@ -91,8 +91,8 @@ const char *vjo_config_default_text(void)
            "\n"
            "; Opens/closes the overlay: a button combination, or a double tap on the rear\n"
            "; touchpad (buttons are hidden from the game; rear taps are not):\n"
-           "; l+r | select | start | select+l | select+r | rear_double_tap\n"
-           "toggle_button = l+r\n"
+           "; front_double_tap | l+r | select | start | select+l | select+r | rear_double_tap\n"
+           "toggle_button = front_double_tap\n"
            "\n"
            "; Turns subtitles on/off: the recognized text in a strip at the top of the\n"
            "; screen while the game runs, with furigana once its words are looked up.\n"
