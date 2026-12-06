@@ -487,7 +487,7 @@ static void open_page(void)
         anki = g_view.anki_enabled;
         vjo_view_unlock();
         sceClibSnprintf(hint, sizeof(hint),
-                        "<font color=\"#8a94a6\">◀ ▶ ▲ ▼ word · %sstick scroll · □ region · ○ close</font>",
+                        "<font color=\"#8a94a6\">◀ ▶ ▲ ▼ word · L R history · %sstick scroll · □ region · ○ close</font>",
                         anki ? "× Anki · " : "");
         set_rich(s_hint, hint);
     }
@@ -580,6 +580,10 @@ static void input_overlay(const VjoInput *in, uint32_t pressed)
         pane_scroll_to(&s_body, s_body.scroll + (float)dy * STICK_SCROLL_PX);
     if ((pressed & SCE_CTRL_CROSS) && s_anki_enabled && s_selected < n)
         vjo_anki_post_add(s_list_seq, s_selected);
+    if (pressed & SCE_CTRL_LTRIGGER)
+        vjo_post_command(VJO_CMD_HISTORY_PREV, NULL);
+    if (pressed & SCE_CTRL_RTRIGGER)
+        vjo_post_command(VJO_CMD_HISTORY_NEXT, NULL);
     if (pressed & SCE_CTRL_CIRCLE)
         vjo_post_command(VJO_CMD_CLOSED, NULL);
     if (pressed & SCE_CTRL_SQUARE)

@@ -21,6 +21,8 @@ extern "C" {
 #define VJO_LOG_PATH    VJO_DATA_DIR "/log.txt"
 #define VJO_LOG_OLD_PATH VJO_DATA_DIR "/log.old.txt"
 #define VJO_STATUS_PATH VJO_DATA_DIR "/status.txt"
+#define VJO_HISTORY_PATH VJO_DATA_DIR "/history.txt"     /* every translation, see vjo_history_append */
+#define VJO_HISTORY_OLD_PATH VJO_DATA_DIR "/history.old.txt"
 #define VJO_ANKI_HOST_PATH VJO_DATA_DIR "/anki_host.txt" /* found by anki_host = auto */
 #define VJO_RCO_PATH    "ur0:data/VitaJPOverlay/vitajpoverlay.rco"
 
@@ -74,6 +76,8 @@ enum {
     VJO_CMD_CLOSED,          /* overlay closed by ○ */
     VJO_CMD_SET_REGION,      /* region selected (rect passed to vjo_post_command) */
     VJO_CMD_CLEAR_REGION,    /* hold □ */
+    VJO_CMD_HISTORY_PREV,    /* L: an earlier translation */
+    VJO_CMD_HISTORY_NEXT,    /* R: a later one (the last goes back to the live result) */
 };
 void vjo_post_command(int cmd, const VjoRect *rect);
 
@@ -154,6 +158,16 @@ void vjo_status_close(void);
 /* files.c */
 char *vjo_file_read(VjoArena *a, const char *path, size_t *len);
 int vjo_file_write(const char *path, const void *data, size_t len);
+/* history.c: the last translations, shown in the overlay with L/R. Entry 0
+ * is the oldest. The network thread adds, the control thread reads. */
+int vjo_hist_init(void);
+void vjo_hist_fini(void);
+void vjo_hist_add(const char *src, const char *vi);
+int vjo_hist_count(void);
+int vjo_hist_get(int k, char *src, int srcn, char *vi, int vin); /* 0 = ok */
+int vjo_hist_newest_is(const char *vi); /* is vi the newest entry's translation? */
+/* Appends "EN: ...\nVI: ..." to history.txt (capped, one rotation). Network thread only. */
+void vjo_history_append(const char *src, const char *vi);
 void vjo_config_load(VjoConfig *cfg, VjoArena *scratch);
 /* title_id's region (VJO_REGION_* from core/regions.h). */
 int vjo_region_load(const char *title_id, VjoRect *out, VjoArena *scratch);

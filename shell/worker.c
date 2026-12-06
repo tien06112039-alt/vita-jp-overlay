@@ -55,6 +55,14 @@ static int cache_ok;
 static int cache_dictionary; /* the cached lookup's VJO_DICT_* */
 static VjoOverlayData cache_data[2];
 
+/* In-overlay history (history.c): which entry the overlay shows, -1 = the
+ * live result. The list and its text live here while shown. */
+#define HIST_SRC_BUF 384
+#define HIST_VI_BUF  640
+static int hist_view = -1;
+static char hist_src_buf[HIST_SRC_BUF], hist_vi_buf[HIST_VI_BUF], hist_hdr[HIST_SRC_BUF + 24];
+static VjoEntryList hist_list;
+
 static VjoConfig cfg;      /* control thread */
 static VjoConfig job_cfg;  /* snapshot used by the network thread */
 static VjoPlatform plat;
@@ -211,6 +219,7 @@ static void mem_free(void)
 
 static void view_publish(int open, const VjoEntryList *list, const char *status, int is_error)
 {
+    hist_view = -1; /* a new list is the live one; history_step sets it after */
     vjo_view_lock();
     __atomic_store_n(&g_view.open, open, __ATOMIC_RELEASE); /* also read unlocked (overlay frame) */
     g_view.list = list;
@@ -313,6 +322,11 @@ static int net_main(SceSize args, void *argp)
             int64_t t0 = now_us();
             vjo_arena_reset(&results[idx]);
             job_rc = run_job(&results[idx], &cache_data[idx]);
+            if (job_rc == VJO_OK && cache_data[idx].sentence && cache_data[idx].list.translation) {
+                vjo_hist_add(cache_data[idx].sentence, cache_data[idx].list.translation);
+                if (job_cfg.history)
+                    vjo_history_append(cache_data[idx].sentence, cache_data[idx].list.translation);
+            }
             vjo_log("job %d done rc=%d in %d ms, arena peak %u", idx, job_rc,
                     (int)((now_us() - t0) / 1000), (unsigned)results[idx].peak);
             __sync_synchronize(); /* results are visible before job_done */
@@ -465,6 +479,7 @@ static void close_overlay(void)
     if (ov == OV_CLOSED)
         return;
     ov = OV_CLOSED;
+    hist_view = -1;
     view_waiting = view_job_text = 0;
     vjoSetInputBlock(0);
     vjo_view_lock();
@@ -673,6 +688,48 @@ static void on_subtitle(void)
     }
 }
 
+/* L/R in the overlay: an earlier/later translation. From the live result, L
+ * goes to the newest entry (or the one before it if the live result is that
+ * entry); past the newest, R goes back to the live result. */
+static void history_step(int dir)
+{
+    int count, idx;
+    if (ov == OV_CLOSED)
+        return;
+    count = vjo_hist_count();
+    if (count == 0)
+        return;
+    if (hist_view < 0) {
+        const char *live = active >= 0 ? cache_data[active].list.translation : NULL;
+        if (dir > 0)
+            return; /* already on the live result */
+        idx = count - 1;
+        if (idx > 0 && live && vjo_hist_newest_is(live))
+            idx--;
+    } else {
+        idx = hist_view + dir;
+        if (idx < 0)
+            return;
+        if (idx >= count) {
+            if (active >= 0)
+                view_show_cache();
+            return;
+        }
+    }
+    if (vjo_hist_get(idx, hist_src_buf, sizeof(hist_src_buf), hist_vi_buf, sizeof(hist_vi_buf)) < 0)
+        return;
+    view_waiting = view_job_text = 0;
+    sceClibSnprintf(hist_hdr, sizeof(hist_hdr), "[%d/%d] %s", idx + 1, count, hist_src_buf);
+    hist_list.header = hist_hdr;
+    hist_list.entries = NULL;
+    hist_list.n_entries = 0;
+    hist_list.source = NULL;
+    hist_list.translation = hist_vi_buf;
+    view_publish(1, &hist_list, NULL, 0);
+    hist_view = idx;
+    vjo_log("history: showing %d/%d", idx + 1, count);
+}
+
 /* A command from the overlay (paf main thread). */
 static void on_command(void)
 {
@@ -687,6 +744,12 @@ static void on_command(void)
     switch (cmd) {
     case VJO_CMD_CLOSED:
         close_overlay();
+        break;
+    case VJO_CMD_HISTORY_PREV:
+        history_step(-1);
+        break;
+    case VJO_CMD_HISTORY_NEXT:
+        history_step(1);
         break;
     case VJO_CMD_SET_REGION:
     case VJO_CMD_CLEAR_REGION:
@@ -911,6 +974,8 @@ int vjo_worker_start(void)
     }
     view_lock = sceKernelCreateMutex("VjoView", 0, 0, NULL);
     cmd_lock = sceKernelCreateMutex("VjoCmd", 0, 0, NULL);
+    if (vjo_hist_init() < 0)
+        vjo_log("history: mutex failed, no in-overlay history");
     net_evf = sceKernelCreateEventFlag("VjoNetEv", 0, 0, NULL);
     if (view_lock < 0 || cmd_lock < 0 || vjo_capture_init() < 0 || net_evf < 0 || vjo_net_cancel_init(&net_cancel) < 0) {
         vjo_worker_stop();
@@ -964,6 +1029,7 @@ void vjo_worker_stop(void)
         sceKernelDeleteEventFlag(net_evf);
     if (cmd_lock >= 0)
         sceKernelDeleteMutex(cmd_lock);
+    vjo_hist_fini();
     vjo_capture_fini();
     if (view_lock >= 0)
         sceKernelDeleteMutex(view_lock);

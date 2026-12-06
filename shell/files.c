@@ -104,3 +104,47 @@ int vjo_region_save(const char *title_id, const VjoRect *r, VjoArena *scratch)
     vjo_arena_release(scratch, mark);
     return rc;
 }
+
+/* history.txt: every translation, newest last, so fast text can be read
+ * later. Capped at 512 KB with one rotation (history.old.txt). Called only
+ * from the network thread, so the static buffers need no lock. */
+#define HISTORY_CAP (512 * 1024)
+
+void vjo_history_append(const char *src, const char *vi)
+{
+    static char last[512];
+    static char buf[4096];
+    static SceOff size = -1;
+    SceUID fd;
+    int len;
+
+    if (!src || !vi || !*src || !*vi)
+        return;
+    if (!strncmp(last, src, sizeof(last) - 1) && strlen(src) < sizeof(last)) /* same text again */
+        return;
+    strncpy(last, src, sizeof(last) - 1);
+    last[sizeof(last) - 1] = '\0';
+
+    len = sceClibSnprintf(buf, sizeof(buf), "EN: %s\nVI: %s\n\n", src, vi);
+    if (len <= 0)
+        return;
+    if (len >= (int)sizeof(buf))
+        len = (int)sizeof(buf) - 1;
+
+    sceIoMkdir(VJO_DATA_DIR, 0777);
+    if (size < 0) {
+        SceIoStat st;
+        size = sceIoGetstat(VJO_HISTORY_PATH, &st) >= 0 ? st.st_size : 0;
+    }
+    if (size + len > HISTORY_CAP) {
+        sceIoRemove(VJO_HISTORY_OLD_PATH);
+        sceIoRename(VJO_HISTORY_PATH, VJO_HISTORY_OLD_PATH);
+        size = 0;
+    }
+    fd = sceIoOpen(VJO_HISTORY_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+    if (fd < 0)
+        return;
+    if (sceIoWrite(fd, buf, (SceSize)len) == len)
+        size += len;
+    sceIoClose(fd);
+}
