@@ -101,3 +101,93 @@ void vjo_tr_remove_accents(char *s)
     }
     s[o] = '\0';
 }
+
+/* ---- pronouns ---- */
+
+static int is_letter(uint32_t cp)
+{
+    return (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || (cp >= 0xC0 && cp < 0x2000);
+}
+
+/* The word after (dir 1) or before (dir -1) the one at [s, e), across spaces
+ * only: whether it is `word`. */
+static int neighbour_is(const char *t, size_t len, size_t s, size_t e, int dir, const char *word)
+{
+    size_t n = strlen(word);
+    if (dir > 0) {
+        size_t i = e;
+        while (i < len && t[i] == ' ')
+            i++;
+        if (i == e || i + n > len || memcmp(t + i, word, n))
+            return 0;
+        i += n;
+        return i >= len || !is_letter(vjo_utf8_next(t, len, &i));
+    } else {
+        size_t i = s;
+        while (i > 0 && t[i - 1] == ' ')
+            i--;
+        if (i == s || i < n || memcmp(t + i - n, word, n))
+            return 0;
+        i -= n;
+        return !i || t[i - 1] == ' ' || (unsigned char)t[i - 1] < 'A';
+    }
+}
+
+static int one_of(const char *t, size_t s, size_t n, const char *a, const char *b, const char *c)
+{
+    const char *w[3] = {a, b, c};
+    for (int k = 0; k < 3; k++)
+        if (strlen(w[k]) == n && !memcmp(t + s, w[k], n))
+            return k + 1;
+    return 0;
+}
+
+char *vjo_tr_pronouns(VjoArena *a, char *text, int style)
+{
+    /* by style: {lower, Capitalized, UPPER} */
+    static const char *const me[][3] = {{"ta", "Ta", "TA"}, {"tao", "Tao", "TAO"}};
+    static const char *const you[][3] = {{"ngươi", "Ngươi", "NGƯƠI"}, {"mày", "Mày", "MÀY"}};
+    static const char *const friend_after[] = {"bè", "gái", "trai", "thân", "đời", "đồng", "học", "cùng", "hữu"};
+    static const char *const friend_before[] = {"người", "Người", "kết", "tình", "làm"};
+    size_t len, i = 0, copied = 0;
+    VjoBuf out;
+    if (!text || (style != VJO_PRONOUNS_TA_NGUOI && style != VJO_PRONOUNS_TAO_MAY))
+        return text;
+    len = strlen(text);
+    vjo_buf_init(&out, a);
+    while (i < len) {
+        size_t s = i, e;
+        const char *repl = NULL;
+        int k;
+        if (!is_letter(vjo_utf8_next(text, len, &i)))
+            continue;
+        e = i;
+        while (i < len) {
+            size_t next = i;
+            if (!is_letter(vjo_utf8_next(text, len, &next)))
+                break;
+            e = i = next;
+        }
+        if ((k = one_of(text, s, e - s, "tôi", "Tôi", "TÔI")) != 0) {
+            if (!neighbour_is(text, len, s, e, 1, "luyện"))
+                repl = me[style - 1][k - 1];
+        } else if ((k = one_of(text, s, e - s, "bạn", "Bạn", "BẠN")) != 0) {
+            int keep = 0;
+            for (size_t n = 0; n < sizeof(friend_after) / sizeof(friend_after[0]); n++)
+                keep |= neighbour_is(text, len, s, e, 1, friend_after[n]);
+            for (size_t n = 0; n < sizeof(friend_before) / sizeof(friend_before[0]); n++)
+                keep |= neighbour_is(text, len, s, e, -1, friend_before[n]);
+            if (!keep)
+                repl = you[style - 1][k - 1];
+        }
+        if (repl) {
+            vjo_buf_append(&out, text + copied, s - copied);
+            vjo_buf_puts(&out, repl);
+            copied = e;
+        }
+    }
+    if (!copied)
+        return text;
+    vjo_buf_append(&out, text + copied, len - copied);
+    return out.oom ? text : vjo_buf_cstr(&out);
+}

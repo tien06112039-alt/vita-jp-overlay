@@ -1,4 +1,5 @@
 #include "config.h"
+#include "translate.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -81,6 +82,8 @@ const char *vjo_config_default_text(void)
            "\n"
            "; on: show Vietnamese without accents (if accented letters look broken)\n"
            "remove_accents = off\n"
+           "; off | ta_nguoi | tao_may\n"
+           "pronouns = off\n"
            "\n"
            "; Keep this at none for English games\n"
            "non_japanese_filter = none\n"
@@ -363,6 +366,13 @@ static void set_kv(VjoConfig *c, const char *key, const char *val)
     } else if (vjo_ieq(key, "frequency_filter") || vjo_ieq(key, "font_size") || vjo_ieq(key, "hw_jpeg") ||
                vjo_ieq(key, "combo_delay_ms")) {
         /* removed settings (tools/migrate_config.py REMOVED): no warning */
+    } else if (vjo_ieq(key, "pronouns")) {
+        if (vjo_ieq(val, "ta_nguoi"))
+            c->pronouns = VJO_PRONOUNS_TA_NGUOI;
+        else if (vjo_ieq(val, "tao_may"))
+            c->pronouns = VJO_PRONOUNS_TAO_MAY;
+        else if (vjo_ieq(val, "off"))
+            c->pronouns = VJO_PRONOUNS_OFF;
     } else if (vjo_ieq(key, "remove_accents")) {
         if (vjo_ieq(val, "on"))
             c->remove_accents = 1;

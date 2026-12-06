@@ -33,6 +33,7 @@ enum {
 typedef struct {
     int dictionary;           /* VJO_DICT_* */
     char api_key[VJO_DICT_COUNT][128]; /* indexed by VJO_DICT_* */
+    int pronouns; /* VJO_PRONOUNS_* */
     int remove_accents;       /* 0/1: show Vietnamese without accents */
     int non_japanese_filter;  /* VJO_FILTER_NONE | VJO_FILTER_LINES */
     int font_size_ja;         /* 8..40: header, headwords, readings */

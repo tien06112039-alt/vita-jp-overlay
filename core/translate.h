@@ -18,4 +18,11 @@ char *vjo_tr_parse_response(VjoArena *a, const char *json, size_t len);
 /* Replaces Vietnamese letters with their ASCII base letters, in place. */
 void vjo_tr_remove_accents(char *s);
 
+/* Pronoun styles for the Vietnamese: "tôi" / "bạn" become another pair. */
+enum { VJO_PRONOUNS_OFF = 0, VJO_PRONOUNS_TA_NGUOI = 1, VJO_PRONOUNS_TAO_MAY = 2 };
+
+/* text with the pronouns of the style, in the arena; text itself when off or
+ * out of memory. "bạn" meaning friend (bạn bè, người bạn...) is kept. */
+char *vjo_tr_pronouns(VjoArena *a, char *text, int style);
+
 #endif

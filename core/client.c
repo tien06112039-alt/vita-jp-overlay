@@ -217,8 +217,10 @@ int vjo_overlay_lookup(VjoArena *a, const VjoPlatform *p, const VjoConfig *cfg, 
         if (translate(a, p, out->sentence, &vi, &out->err)) {
             out->failed_stage = VJO_STAGE_DICT;
             vi = NULL;
-        } else if (cfg->remove_accents) {
-            vjo_tr_remove_accents(vi);
+        } else {
+            vi = vjo_tr_pronouns(a, vi, cfg->pronouns);
+            if (cfg->remove_accents)
+                vjo_tr_remove_accents(vi);
         }
     }
     if (vjo_entries_build(a, out->filtered, &jr, &out->list) < 0) {
