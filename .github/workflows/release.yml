@@ -17,7 +17,7 @@ jobs:
           # vita-elf-create sometimes fails ("Cannot allocate ... bytes for SCE data") depending on
           # the code size: retry with a different padding until it links.
           ok=0
-          for pad in 16 1100 2200 3300; do
+          for pad in 16 700 1400 2100 2800 3500; do
             echo "=== padding $pad ==="
             sed -i "s/^#define VJO_PAD_BYTES .*/#define VJO_PAD_BYTES $pad/" shell/vnimage.cpp
             if cmake --build build/vita && cmake --build build/vita --target release; then
