@@ -1,3 +1,8 @@
+# Vita Dich Overlay (ban sua tu Vita JP Overlay cua Dartv, GPL-3.0)
+
+Doc chu tieng Anh tren man hinh (Google Lens) va dich sang tieng Viet (Google Dich, khong can key).
+Ban sua: 2026-12-06. Phan huong dan ben duoi la cua ban goc; bo qua cac muc API key.
+
 # Vita JP Overlay
 
 Overlay for japanese learners. Text recognition uses Google Lens, and the definitions come from
