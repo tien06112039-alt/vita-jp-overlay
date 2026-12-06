@@ -11,7 +11,7 @@ void vjo_strip_configure(int on, const VjoConfig *cfg)
     s_on = on;
     s_font_ja = cfg->font_size_ja;
     s_font_en = cfg->font_size_en;
-    s_room = vjo_config_api_key(cfg)[0] != '\0';
+    s_room = 0; /* a translation has no readings */
 }
 
 /* Every change bumps strip_version (under the view lock). */

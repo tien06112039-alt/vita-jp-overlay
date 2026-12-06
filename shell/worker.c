@@ -505,9 +505,7 @@ static void strip_show_result(const VjoOverlayData *d)
     size_t mark = vjo_arena_mark(&scratch);
     if (d->sentence) {
         const VjoEntryList *words = job_words(d);
-        vjo_strip_show(d->sentence, VJO_STRIP_SENTENCE, 0);
-        if (words)
-            vjo_strip_show_readings(&scratch, words);
+        vjo_strip_show(words && words->translation ? words->translation : d->sentence, VJO_STRIP_SENTENCE, 0);
     } else {
         vjo_strip_show(vjo_err_text(&scratch, d->failed_stage, &d->err), VJO_STRIP_ERROR, 0);
     }
@@ -621,7 +619,8 @@ static void on_job_text(void)
             job_text_list.header = sentence;
             job_text_list.entries = NULL;
             job_text_list.n_entries = 0;
-            view_publish(1, &job_text_list, "Looking up words…", 0);
+            job_text_list.translation = NULL;
+            view_publish(1, &job_text_list, "Translating…", 0);
             view_job_text = 1;
         }
     }
@@ -650,9 +649,7 @@ static void set_subtitles(int on)
         return;
     }
     if (!job_running && d && d->sentence && shows_screen(cache_scene, cache_seq, &st)) {
-        vjo_strip_show(d->sentence, VJO_STRIP_SENTENCE, 0);
-        if (cache_ok)
-            vjo_strip_show_readings(&scratch, &d->list);
+        vjo_strip_show(cache_ok && d->list.translation ? d->list.translation : d->sentence, VJO_STRIP_SENTENCE, 0);
         return;
     }
     vjo_strip_show("Recognizing…", VJO_STRIP_STATUS, 1);

@@ -253,14 +253,18 @@ static void render(int new_content)
                 vjo_styled_puts(&body, "\n", VJO_RGB_DIM, en);
             vjo_styled_puts(&body, g_view.anki_status, rgb[k], en);
         }
-        if (s_n_entries) {
+        if (l && l->translation) {
+            if (body.len)
+                vjo_styled_puts(&body, "\n", VJO_RGB_DIM, en);
+            vjo_styled_puts(&body, l->translation, VJO_RGB_TEXT, ja);
+        } else if (s_n_entries) {
             int marked = g_view.anki_marks_seq == s_list_seq && s_selected < VJO_MAX_ENTRIES &&
                          g_view.anki_mark[s_selected];
             if (body.len)
                 vjo_styled_puts(&body, "\n", VJO_RGB_DIM, en);
             vjo_styled_entry(&body, l, s_selected, ja, en, marked);
         } else if (l && !g_view.status[0]) {
-            vjo_styled_puts(&body, "No dictionary entries for this text.", VJO_RGB_DIM, en);
+            vjo_styled_puts(&body, "No text found.", VJO_RGB_DIM, en);
         }
         for (int i = 0; i < g_view.n_warnings; i++) {
             if (body.len)
