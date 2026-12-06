@@ -116,14 +116,17 @@ void vjo_history_append(const char *src, const char *vi)
     static char buf[4096];
     static SceOff size = -1;
     SceUID fd;
+    size_t sl;
     int len;
 
     if (!src || !vi || !*src || !*vi)
         return;
-    if (!strncmp(last, src, sizeof(last) - 1) && strlen(src) < sizeof(last)) /* same text again */
+    sl = strlen(src);
+    if (sl < sizeof(last) && !strcmp(last, src)) /* same text again */
         return;
-    strncpy(last, src, sizeof(last) - 1);
-    last[sizeof(last) - 1] = '\0';
+    sl = sl < sizeof(last) ? sl : sizeof(last) - 1;
+    memcpy(last, src, sl);
+    last[sl] = '\0';
 
     len = sceClibSnprintf(buf, sizeof(buf), "EN: %s\nVI: %s\n\n", src, vi);
     if (len <= 0)
