@@ -21,6 +21,7 @@ typedef struct {
     VjoEntry *entries;
     int n_entries;
     const char *source;     /* VjoDictResult.source, NULL without a lookup */
+    const char *translation; /* Vietnamese, NULL without one */
 } VjoEntryList;
 
 /* `filtered` is the non-Japanese-filtered OCR text (before newline removal);

@@ -96,6 +96,7 @@ int vjo_entries_build(VjoArena *a, const char *filtered, const VjoDictResult *r,
     out->entries = NULL;
     out->n_entries = 0;
     out->source = r->source;
+    out->translation = NULL;
 
     if (!n)
         return 0;

@@ -35,7 +35,8 @@ const char *vjo_dict_name(int dictionary)
 
 const char *vjo_config_api_key(const VjoConfig *c)
 {
-    return c->api_key[c->dictionary];
+    (void)c;
+    return "not-needed"; /* Google Translate takes no key */
 }
 
 static const struct {
@@ -60,12 +61,12 @@ void vjo_config_defaults(VjoConfig *c)
 {
     memset(c, 0, sizeof(*c));
     c->dictionary = VJO_DICT_JITEN;
-    c->non_japanese_filter = VJO_FILTER_LINES;
+    c->non_japanese_filter = VJO_FILTER_NONE;
     c->font_size_ja = 18;
     c->font_size_en = 14;
     c->toggle_button = VJO_TRIGGER_L_R;
     c->subtitle_button = VJO_TRIGGER_SELECT_R;
-    c->ocr_mode = VJO_OCR_AUTO;
+    c->ocr_mode = VJO_OCR_ON_PRESS;
     vjo_snprintf(c->anki_deck, sizeof(c->anki_deck), "Default");
     vjo_snprintf(c->anki_note_type, sizeof(c->anki_note_type), "Lapis");
     vjo_snprintf(c->anki_tags, sizeof(c->anki_tags), "vita-jp-overlay");
@@ -75,19 +76,14 @@ void vjo_config_defaults(VjoConfig *c)
 
 const char *vjo_config_default_text(void)
 {
-    return "; Vita JP Overlay settings. Changes apply the next time the overlay opens.\n"
+    return "; Vita Dich Overlay settings. Changes apply the next time the overlay opens.\n"
+           "; No API key is needed.\n"
            "\n"
-           "; Dictionary used for word lookups: jpdb | jiten\n"
-           "dictionary = jiten\n"
+           "; on: show Vietnamese without accents (if accented letters look broken)\n"
+           "remove_accents = off\n"
            "\n"
-           "; jpdb.io API key (needed for dictionary = jpdb): jpdb.io -> Settings -> API key\n"
-           "jpdb_api_key =\n"
-           "\n"
-           "; jiten.moe API key (needed for dictionary = jiten): jiten.moe -> Settings -> API key\n"
-           "jiten_api_key =\n"
-           "\n"
-           "; Drop OCR lines without Japanese characters: none | lines\n"
-           "non_japanese_filter = lines\n"
+           "; Keep this at none for English games\n"
+           "non_japanese_filter = none\n"
            "\n"
            "; Text size, 8-40: Japanese (sentence, words, readings) and English (meanings, messages)\n"
            "font_size_ja = 18\n"
@@ -106,7 +102,7 @@ const char *vjo_config_default_text(void)
            "\n"
            "; auto: recognize text in the background when the region changes (instant overlay)\n"
            "; on_press: recognize only when the overlay is opened\n"
-           "ocr_mode = auto\n"
+           "ocr_mode = on_press\n"
            "\n"
            "; Debugging: IP of a computer running tools/udp_log_listener.py (empty = off)\n"
            "log_host =\n"
@@ -367,6 +363,13 @@ static void set_kv(VjoConfig *c, const char *key, const char *val)
     } else if (vjo_ieq(key, "frequency_filter") || vjo_ieq(key, "font_size") || vjo_ieq(key, "hw_jpeg") ||
                vjo_ieq(key, "combo_delay_ms")) {
         /* removed settings (tools/migrate_config.py REMOVED): no warning */
+    } else if (vjo_ieq(key, "remove_accents")) {
+        if (vjo_ieq(val, "on"))
+            c->remove_accents = 1;
+        else if (vjo_ieq(val, "off"))
+            c->remove_accents = 0;
+        else
+            warn(c, "%s: invalid value '%s'", key, val);
     } else if (vjo_ieq(key, "non_japanese_filter")) {
         if (vjo_ieq(val, "lines"))
             c->non_japanese_filter = VJO_FILTER_LINES;

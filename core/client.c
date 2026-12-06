@@ -7,6 +7,7 @@
 #include "jpdb.h"
 #include "port.h"
 #include "textfilter.h"
+#include "translate.h"
 #include "utf.h"
 
 typedef struct {
@@ -169,32 +170,62 @@ static int filter_text(VjoArena *a, const VjoConfig *cfg, const char *ocr_text, 
     return VJO_OK;
 }
 
+/* POSTs text to Google Translate; *out is in the arena. */
+static int translate(VjoArena *a, const VjoPlatform *p, const char *text, char **out, VjoErr *err)
+{
+    VjoHttpRequest req;
+    VjoHttpResponse resp;
+    JsonBody body;
+
+    memset(err, 0, sizeof(*err));
+    body.json = vjo_tr_build_request(a, text);
+    if (!body.json)
+        return err->rc = VJO_E_OOM;
+    body.len = strlen(body.json);
+
+    memset(&req, 0, sizeof(req));
+    req.method = "POST";
+    req.host = VJO_TR_HOST;
+    req.path = VJO_TR_PATH;
+    req.content_type = "application/x-www-form-urlencoded;charset=utf-8";
+    req.extra_headers = "User-Agent: " VJO_LENS_USER_AGENT "\r\n";
+    req.body_len = body.len;
+    req.write_body = write_json_body;
+    req.ud = &body;
+
+    if (vjo_http_request(a, p, 443, 1, &req, VJO_DICT_MAX_RESPONSE, &resp, err))
+        return err->rc;
+    if (resp.gzip || !(*out = vjo_tr_parse_response(a, resp.body, resp.body_len))) {
+        err->detail = "unreadable translation";
+        return err->rc = VJO_E_PARSE;
+    }
+    return VJO_OK;
+}
+
+/* The "dictionary" stage translates the whole text. */
 int vjo_overlay_lookup(VjoArena *a, const VjoPlatform *p, const VjoConfig *cfg, VjoOverlayData *out)
 {
     VjoDictResult jr;
-    char *stripped;
+    char *vi = NULL;
 
     if (!out->filtered) { /* no successful vjo_overlay_ocr */
         out->failed_stage = VJO_STAGE_DICT;
         return out->err.rc = out->err.rc ? out->err.rc : VJO_E_PARSE;
     }
     memset(&jr, 0, sizeof(jr));
-    stripped = vjo_strip_newlines(a, out->filtered);
-    if (!stripped) {
-        out->failed_stage = VJO_STAGE_DICT;
-        return out->err.rc = VJO_E_OOM;
-    }
-    /* Blank text: no lookup, nothing to show. */
-    if (!is_blank(stripped)) {
-        if (vjo_dict_lookup(a, p, cfg, stripped, &jr, &out->err)) {
+    if (!is_blank(out->filtered)) {
+        if (translate(a, p, out->sentence, &vi, &out->err)) {
             out->failed_stage = VJO_STAGE_DICT;
-            memset(&jr, 0, sizeof(jr));
+            vi = NULL;
+        } else if (cfg->remove_accents) {
+            vjo_tr_remove_accents(vi);
         }
     }
     if (vjo_entries_build(a, out->filtered, &jr, &out->list) < 0) {
         out->failed_stage = VJO_STAGE_DICT;
         return out->err.rc = VJO_E_OOM;
     }
+    out->list.translation = vi;
     return out->err.rc;
 }
 
@@ -231,7 +262,7 @@ int vjo_overlay_from_jpeg(VjoArena *a, const VjoPlatform *p, const VjoConfig *cf
 void vjo_overlay_warm(const VjoPlatform *p, int dictionary, int timeout_us)
 {
     if (vjo_net_warm(p, VJO_LENS_HOST, 443, timeout_us) == VJO_OK && dictionary >= 0)
-        vjo_net_warm(p, vjo_dict_backend(dictionary)->host, 443, timeout_us);
+        vjo_net_warm(p, VJO_TR_HOST, 443, timeout_us);
 }
 
 const char *vjo_err_text(VjoArena *a, int stage, const VjoErr *err)
@@ -243,7 +274,7 @@ const char *vjo_err_text(VjoArena *a, int stage, const VjoErr *err)
     if (stage == VJO_STAGE_OCR)
         vjo_snprintf(what, sizeof(what), "Text recognition (Google Lens)");
     else
-        vjo_snprintf(what, sizeof(what), "%s lookup", dict);
+        vjo_snprintf(what, sizeof(what), "Google Translate");
     vjo_buf_init(&b, a);
     switch (err->rc) {
     case VJO_OK:
@@ -265,11 +296,11 @@ const char *vjo_err_text(VjoArena *a, int stage, const VjoErr *err)
         vjo_buf_printf(&b, "%s failed: response too large", what);
         break;
     case VJO_E_STATUS:
-        if (stage == VJO_STAGE_DICT && (err->http_status == 401 || err->http_status == 403))
+        if (0)
             vjo_buf_printf(&b, "%s rejected the API key (HTTP %d). Check %s in config.ini", dict,
                            err->http_status, key);
         else if (stage == VJO_STAGE_DICT && err->http_status == 429)
-            vjo_buf_printf(&b, "%s rate limit reached (HTTP 429). Try again shortly.", dict);
+            vjo_buf_printf(&b, "Google Translate rate limit (HTTP 429). Try again later.");
         else
             vjo_buf_printf(&b, "%s failed: HTTP %d", what, err->http_status);
         if (err->detail) {
