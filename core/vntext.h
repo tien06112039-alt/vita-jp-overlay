@@ -22,6 +22,12 @@ typedef struct {
     VjoVnLine lines[VJO_VN_MAX_LINES];
 } VjoVnLayout;
 
+/* The pixel format of the pictures vjo_vn_png and vjo_vn_png_z write (config.ini
+ * text_image): 0 = RGBA (default), 1 = grey + alpha, 2 = palette with
+ * transparency. The same picture; the smaller formats may need less memory
+ * once loaded. Anything else = 0. */
+void vjo_vn_set_format(int fmt);
+
 /* Whether the text has anything outside ASCII (else the system font does). */
 int vjo_vn_needed(const char *utf8);
 

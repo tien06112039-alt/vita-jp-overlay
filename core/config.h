@@ -35,6 +35,7 @@ typedef struct {
     char api_key[VJO_DICT_COUNT][128]; /* indexed by VJO_DICT_* */
     int pronouns; /* VJO_PRONOUNS_* */
     int remove_accents;       /* 0/1: show Vietnamese without accents */
+    int text_image;           /* 0 rgba, 1 gray, 2 palette: pixel format of the text pictures */
     int non_japanese_filter;  /* VJO_FILTER_NONE | VJO_FILTER_LINES */
     int font_size_ja;         /* 8..40: header, headwords, readings */
     int font_size_en;         /* 8..40: meanings, rank, messages */

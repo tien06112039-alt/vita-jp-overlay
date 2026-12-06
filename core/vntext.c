@@ -182,9 +182,32 @@ static void draw_line(const VnFont *f, const char *s, const VjoVnLayout *l, int 
 
 #define BLOCK 65535u
 
+/* The picture's pixel format (set from config.ini, text_image):
+ * 0 = RGBA (4 bytes a pixel), 1 = grey + alpha (2), 2 = palette with
+ * transparency (1). The text is white on transparent, so the smaller ones lose
+ * nothing; they only ask the system for less texture memory, if it keeps them
+ * small. */
+static int s_fmt;
+
+void vjo_vn_set_format(int fmt)
+{
+    s_fmt = (fmt == 1 || fmt == 2) ? fmt : 0;
+}
+
+static int bpp(void)
+{
+    return s_fmt == 1 ? 2 : s_fmt == 2 ? 1 : 4;
+}
+
+/* Bytes of the PLTE and tRNS chunks (palette only). */
+static size_t extra_len(void)
+{
+    return s_fmt == 2 ? (12 + 48) + (12 + 16) : 0;
+}
+
 static size_t raw_size(const VjoVnLayout *l)
 {
-    return (size_t)l->height * (1u + 4u * (size_t)l->width);
+    return (size_t)l->height * (1u + (size_t)bpp() * (size_t)l->width);
 }
 
 static size_t zlib_size(size_t raw)
@@ -194,7 +217,7 @@ static size_t zlib_size(size_t raw)
 
 size_t vjo_vn_png_size(const VjoVnLayout *l)
 {
-    return 8 + (12 + 13) + (12 + zlib_size(raw_size(l))) + 12;
+    return 8 + (12 + 13) + extra_len() + (12 + zlib_size(raw_size(l))) + 12;
 }
 
 static uint8_t *be32(uint8_t *p, uint32_t v)
@@ -222,6 +245,46 @@ static uint8_t *chunk_end(uint8_t *type, uint8_t *end)
         c = table[c & 15] ^ (c >> 4);
     }
     return be32(end, c ^ 0xFFFFFFFFu);
+}
+
+/* The signature, IHDR and (palette) PLTE and tRNS chunks; returns where IDAT goes. */
+static uint8_t *put_pre(uint8_t *p, const VjoVnLayout *l)
+{
+    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    uint8_t *type;
+    memcpy(p, sig, 8);
+    p += 8;
+    p = be32(p, 13);
+    type = p;
+    memcpy(p, "IHDR", 4);
+    p = be32(p + 4, (uint32_t)l->width);
+    p = be32(p, (uint32_t)l->height);
+    *p++ = 8;                                          /* bits per channel */
+    *p++ = (uint8_t)(s_fmt == 1 ? 4 : s_fmt == 2 ? 3 : 6); /* grey+alpha, palette, RGBA */
+    *p++ = 0;
+    *p++ = 0;
+    *p++ = 0;
+    p = chunk_end(type, p);
+    if (s_fmt == 2) {
+        p = be32(p, 48);
+        type = p;
+        memcpy(p, "PLTE", 4);
+        p += 4;
+        for (int i = 0; i < 16; i++) { /* white */
+            *p++ = 255;
+            *p++ = 255;
+            *p++ = 255;
+        }
+        p = chunk_end(type, p);
+        p = be32(p, 16);
+        type = p;
+        memcpy(p, "tRNS", 4);
+        p += 4;
+        for (int i = 0; i < 16; i++) /* the glyphs' alpha is always a multiple of 17 */
+            *p++ = (uint8_t)(i * 17);
+        p = chunk_end(type, p);
+    }
+    return p;
 }
 
 typedef struct {
@@ -254,26 +317,13 @@ static void z_byte(Z *z, uint8_t v)
 
 size_t vjo_vn_png(const char *utf8, const VjoVnLayout *l, int center, uint8_t *work, uint8_t *out, size_t cap)
 {
-    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     const VnFont *f = font_for(l->px);
     size_t total = vjo_vn_png_size(l);
     uint8_t *p = out, *type;
     Z z;
     if (cap < total)
         return 0;
-    memcpy(p, sig, 8);
-    p += 8;
-    p = be32(p, 13);
-    type = p;
-    memcpy(p, "IHDR", 4);
-    p = be32(p + 4, (uint32_t)l->width);
-    p = be32(p, (uint32_t)l->height);
-    *p++ = 8; /* bits per channel */
-    *p++ = 6; /* RGBA */
-    *p++ = 0;
-    *p++ = 0;
-    *p++ = 0;
-    p = chunk_end(type, p);
+    p = put_pre(p, l);
     p = be32(p, (uint32_t)zlib_size(raw_size(l)));
     type = p;
     memcpy(p, "IDAT", 4);
@@ -292,10 +342,16 @@ size_t vjo_vn_png(const char *utf8, const VjoVnLayout *l, int center, uint8_t *w
         z_byte(&z, 0); /* no filter */
         for (int x = 0; x < l->width; x++) {
             uint8_t a = k < l->n_lines ? work[row * l->width + x] : 0;
-            z_byte(&z, 255);
-            z_byte(&z, 255);
-            z_byte(&z, 255);
-            z_byte(&z, a);
+            if (s_fmt == 2) {
+                z_byte(&z, (uint8_t)(a / 17));
+            } else {
+                z_byte(&z, 255);
+                if (s_fmt == 0) {
+                    z_byte(&z, 255);
+                    z_byte(&z, 255);
+                }
+                z_byte(&z, a);
+            }
         }
     }
     p = be32(z.p, z.b << 16 | z.a);
@@ -367,11 +423,11 @@ static void d_match(Def *d, int len, int dist)
     d_lit(d, 257u + (uint32_t)c);
     if (extra[c])
         d_bits(d, (uint32_t)(len - base[c]), extra[c]);
-    d_code(d, (uint32_t)(dist == 1 ? 0 : 3), 5); /* distance codes 0 (1) and 3 (4) */
+    d_code(d, (uint32_t)(dist == 1 ? 0 : dist == 2 ? 1 : 3), 5); /* distance codes 0 (1), 1 (2) and 3 (4) */
 }
 
 /* One filtered row r[0..n) (r[0] is the filter byte): bytes equal to the one
- * 1 or 4 back become matches, the rest literals. */
+ * 1 or a pixel back become matches, the rest literals. */
 static void d_row(Def *d, const uint8_t *r, size_t n)
 {
     size_t i = 0;
@@ -386,7 +442,8 @@ static void d_row(Def *d, const uint8_t *r, size_t n)
     while (i < n) {
         size_t best = 0;
         int best_dist = 0;
-        for (int dist = 1; dist <= 4; dist += 3) {
+        for (int di = 0; di < 2; di++) {
+            int dist = di ? (bpp() == 4 ? 4 : bpp() == 2 ? 2 : 1) : 1; /* 1 and one pixel back */
             size_t l = 0;
             if (i < (size_t)dist)
                 continue;
@@ -410,18 +467,17 @@ static void d_row(Def *d, const uint8_t *r, size_t n)
 /* Writes the picture (out NULL: only returns the size of the PNG). */
 size_t vjo_vn_png_z(const char *utf8, const VjoVnLayout *l, int center, uint8_t *work, uint8_t *out, size_t cap)
 {
-    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     static uint8_t row[1 + 4 * 1024];
     const VnFont *f = font_for(l->px);
     Def d;
     uint8_t *p = out, *type = NULL, *idat = NULL;
-    size_t idat_len, total;
+    size_t idat_len, total, pre = 8 + 25 + extra_len(); /* before the IDAT chunk */
     if (l->width < 1 || l->width > 1024 || l->height < 1)
         return 0;
     memset(&d, 0, sizeof(d));
     d.a = 1;
-    d.p = out ? out + 8 + 25 + 8 + 2 : NULL; /* where the deflate data goes */
-    d.lim = cap > 8 + 25 + 8 + 2 ? cap - (8 + 25 + 8 + 2) : 0;
+    d.p = out ? out + pre + 8 + 2 : NULL; /* where the deflate data goes */
+    d.lim = cap > pre + 8 + 2 ? cap - (pre + 8 + 2) : 0;
     d_bits(&d, 1, 1);                         /* final block */
     d_bits(&d, 1, 2);                         /* fixed Huffman */
     for (int y = 0; y < l->height; y++) {
@@ -430,18 +486,24 @@ size_t vjo_vn_png_z(const char *utf8, const VjoVnLayout *l, int center, uint8_t 
         size_t n = 0;
         if (!rw && k < l->n_lines)
             draw_line(f, utf8, l, k, center, work);
-        row[n++] = 1; /* Sub filter */
+        row[n++] = s_fmt == 2 ? 0 : 1; /* Sub filter (none for a palette) */
         for (int x = 0; x < l->width; x++) {
             uint8_t a = k < l->n_lines ? work[rw * l->width + x] : 0;
-            if (!x) {
+            if (s_fmt == 2) {
+                row[n++] = (uint8_t)(a / 17);
+            } else if (!x) {
                 row[n++] = 255;
-                row[n++] = 255;
-                row[n++] = 255;
+                if (s_fmt == 0) {
+                    row[n++] = 255;
+                    row[n++] = 255;
+                }
                 row[n++] = a;
             } else {
                 row[n++] = 0;
-                row[n++] = 0;
-                row[n++] = 0;
+                if (s_fmt == 0) {
+                    row[n++] = 0;
+                    row[n++] = 0;
+                }
                 row[n++] = (uint8_t)(a - prev);
             }
             prev = a;
@@ -452,30 +514,18 @@ size_t vjo_vn_png_z(const char *utf8, const VjoVnLayout *l, int center, uint8_t 
     if (d.nacc)
         d_bits(&d, 0, 8 - d.nacc);
     idat_len = 2 + d.n + 4; /* zlib header + deflate + adler32 */
-    total = 8 + (12 + 13) + (12 + idat_len) + 12;
+    total = pre + (12 + idat_len) + 12;
     if (!out)
         return total;
     if (cap < total)
         return 0;
-    memcpy(p, sig, 8);
-    p += 8;
-    p = be32(p, 13);
-    type = p;
-    memcpy(p, "IHDR", 4);
-    p = be32(p + 4, (uint32_t)l->width);
-    p = be32(p, (uint32_t)l->height);
-    *p++ = 8;
-    *p++ = 6; /* RGBA */
-    *p++ = 0;
-    *p++ = 0;
-    *p++ = 0;
-    p = chunk_end(type, p);
+    p = put_pre(p, l);
     p = be32(p, (uint32_t)idat_len);
     idat = p;
     memcpy(p, "IDAT", 4);
     p[4] = 0x78;
     p[5] = 0x01;
-    /* the deflate bytes were written at out + 8 + 25 + 8 + 2 = p + 6 */
+    /* the deflate bytes were written at out + pre + 8 + 2 = p + 6 */
     p += 6 + d.n;
     p = be32(p, d.b << 16 | d.a);
     p = chunk_end(idat, p);

@@ -83,6 +83,10 @@ const char *vjo_config_default_text(void)
            "\n"
            "; on: show Vietnamese without accents (if accented letters look broken)\n"
            "remove_accents = off\n"
+           "; Vietnamese text is drawn as pictures. If long texts lose their accents (not\n"
+           "; enough memory), try gray, then palette: smaller pictures, same look.\n"
+           "; rgba | gray | palette\n"
+           "text_image = rgba\n"
            "; off | ta_nguoi | tao_may\n"
            "pronouns = off\n"
            "\n"
@@ -379,6 +383,15 @@ static void set_kv(VjoConfig *c, const char *key, const char *val)
             c->remove_accents = 1;
         else if (vjo_ieq(val, "off"))
             c->remove_accents = 0;
+        else
+            warn(c, "%s: invalid value '%s'", key, val);
+    } else if (vjo_ieq(key, "text_image")) {
+        if (vjo_ieq(val, "rgba"))
+            c->text_image = 0;
+        else if (vjo_ieq(val, "gray"))
+            c->text_image = 1;
+        else if (vjo_ieq(val, "palette"))
+            c->text_image = 2;
         else
             warn(c, "%s: invalid value '%s'", key, val);
     } else if (vjo_ieq(key, "non_japanese_filter")) {
