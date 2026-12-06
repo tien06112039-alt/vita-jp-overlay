@@ -120,7 +120,8 @@ int vjo_vn_show_tiles(ui::Widget **planes, int n_planes, const char *utf8, int p
 {
     static VjoVnLayout all, t; /* big: kept off the stack; paf main thread only */
     static int announced;
-    int budget = TILE_BUDGET_PX;
+    static int s_budget = TILE_BUDGET_PX; /* the largest picture that loaded last time: no repeated failures */
+    int budget = s_budget;
     if (!announced) { /* in the log: tells which build is running */
         announced = 1;
         vjo_log("text image: long texts drawn as stacked pictures (build tiles-1)");
@@ -130,7 +131,7 @@ int vjo_vn_show_tiles(ui::Widget **planes, int n_planes, const char *utf8, int p
     s_n_tiles = 0;
     if (!planes || n_planes < 1 || vjo_vn_layout(utf8, px, max_w, max_h, &all) < 0)
         return (int)s_vjo_pad[1]; /* 0 (the read only keeps the pad linked) */
-    for (int attempt = 0; attempt < 6; attempt++) {
+    for (int attempt = 0; attempt < 10; attempt++) {
         int lpt = budget / (all.width * all.line_h), nt = 0, ok = 1;
         if (lpt < 1)
             lpt = 1;
@@ -162,6 +163,7 @@ int vjo_vn_show_tiles(ui::Widget **planes, int n_planes, const char *utf8, int p
         }
         if (ok && nt) {
             s_n_tiles = nt;
+            s_budget = budget;
             *w = (float)all.width;
             *h = (float)((all.n_lines * all.line_h + 1) & ~1);
             if (attempt)
@@ -169,7 +171,13 @@ int vjo_vn_show_tiles(ui::Widget **planes, int n_planes, const char *utf8, int p
             return 1;
         }
         vjo_log("text image: %d lines in pictures of %d lines failed, trying smaller", all.n_lines, lpt);
-        budget /= 2;
+        /* Halving the budget stops helping at one line per picture; then use
+         * fewer pictures (a shorter text, cut with "...") so that the total
+         * memory keeps shrinking and the text stays accented. */
+        if (lpt <= 1 && n_planes > 1)
+            n_planes = (n_planes + 1) / 2;
+        else
+            budget /= 2;
     }
     return 0;
 }
