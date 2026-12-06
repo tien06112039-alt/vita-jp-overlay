@@ -81,6 +81,7 @@ add_executable(VitaJPOverlay_Shell
   ${ROOT}/shell/worker.c
   ${ROOT}/shell/capture.c
   ${ROOT}/shell/game.c
+  ${ROOT}/shell/history.c
   ${ROOT}/shell/anki.c
   ${ROOT}/shell/platform_vita.c
   ${ROOT}/shell/log_vita.c
