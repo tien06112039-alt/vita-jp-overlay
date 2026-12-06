@@ -44,6 +44,7 @@ typedef struct {
     SceUID mem_uid;
     uint8_t *raw;           /* A8B8G8R8, crop_h rows of raw_stride bytes */
     volatile int alloc_status;
+    volatile int watch_screen; /* sample frames for changes: only once subtitles were used */
 
     /* capture */
     volatile int capture_state; /* CAPTURE_*, claimed with __sync CAS */

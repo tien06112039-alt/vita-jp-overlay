@@ -1,5 +1,5 @@
-/* Per-game capture buffer. Allocated when a game starts and freed when it
- * exits, never at boot, so nothing is held while no game runs. */
+/* Capture buffer. Allocated when a capture is requested and freed shortly
+ * after (or when the game exits), so a running game keeps its memory. */
 #include <psp2kern/kernel/sysclib.h>
 #include <psp2kern/kernel/sysmem.h>
 
@@ -22,7 +22,7 @@ int buffers_alloc(void)
     uid = ksceKernelAllocMemBlock("VjoCapture", SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_RW, RAW_SIZE, NULL);
     if (uid < 0) {
         klog("alloc capture buffer (%u KiB) failed 0x%08X", RAW_SIZE >> 10, uid);
-        g.alloc_status = VJO_ALLOC_FAIL;
+        g.alloc_status = VJO_ALLOC_NONE; /* the next request tries again */
         return uid;
     }
     ksceKernelGetMemBlockBase(uid, &base);

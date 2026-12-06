@@ -17,6 +17,7 @@ static volatile int worker_run = 1;
 
 #define POLL_US         16000   /* input poll period */
 #define CHECK_EVERY     4       /* change detection every 4th poll (~64 ms) */
+#define BUFFER_KEEP_US 15000000
 #define CAPTURE_WAIT_US 1500000 /* no new frame from the game within this -> timeout */
 
 /* Called with the lock held. Signatures already published are skipped. One
@@ -169,6 +170,7 @@ static int worker(SceSize args, void *argp)
             finish_capture();
         if (bits & IEV_GAME_EXIT) {
             free_game_buffers();
+            g.watch_screen = 0;
             klog("game exit");
             ksceKernelSetEventFlag(g.evf, VJO_EV_GAME_EXIT);
         }
@@ -181,7 +183,6 @@ static int worker(SceSize args, void *argp)
         /* Buffers only for processes the shell confirmed as games. */
         if ((bits & IEV_ACTIVATE) && g.game_pid > 0 && g.game_active) {
             VJO_LOCK();
-            buffers_alloc();
             reset_change_detection();
             VJO_UNLOCK();
         }
@@ -198,6 +199,17 @@ static int worker(SceSize args, void *argp)
             klog("capture timed out: no frame from the game");
             g.capture_state = CAPTURE_COPIED;
             finish_capture();
+        }
+
+        /* Give the buffer back once the shell has had time to read it. */
+        if (g.mem_uid > 0 && g.capture_state == CAPTURE_IDLE &&
+            ksceKernelGetSystemTimeWide() - g.capture_requested_us > BUFFER_KEEP_US) {
+            VJO_LOCK();
+            if (g.capture_state == CAPTURE_IDLE) {
+                g.raw_valid = 0;
+                buffers_free();
+            }
+            VJO_UNLOCK();
         }
 
         input_poll();
@@ -392,12 +404,12 @@ int vjoRequestCapture(uint32_t flags)
         return VJO_ERR_PERM;
     if (g.game_pid <= 0 || !g.game_active)
         return VJO_ERR_NO_GAME;
-    if (g.alloc_status != VJO_ALLOC_OK)
-        return VJO_ERR_NO_MEMORY;
     ENTER_SYSCALL(state);
     VJO_LOCK();
     if (g.capture_state != CAPTURE_IDLE) {
         ret = VJO_ERR_BUSY;
+    } else if (buffers_alloc() < 0) {
+        ret = VJO_ERR_NO_MEMORY;
     } else {
         g.capture_seq = (g.capture_seq + 1) & 0x7FFFFFFF;
         if (!g.capture_seq)

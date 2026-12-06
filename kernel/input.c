@@ -68,6 +68,8 @@ static const uint32_t trig_events[TRIG_COUNT] = {
 
 static void fire_trigger(int k, uint32_t mask)
 {
+    if (k == TRIG_SUBTITLE)
+        g.watch_screen = 1;
     __sync_fetch_and_or(&g.suppress_mask, mask);
     ksceKernelSetEventFlag(g.evf, trig_events[k]);
 }
@@ -149,8 +151,14 @@ static void double_tap(Tap *s, int which, const KTouchData *t, int64_t now)
 /* Our own marked peek of a panel (it passes the touch hooks). */
 static int own_peek(uint32_t port, KTouchData *t)
 {
+    static int64_t enabled_us[2];
+    int64_t at = ksceKernelGetSystemTimeWide();
     int n;
-    ksceTouchSetSamplingState(port, 1);
+    /* once a second is enough, and interferes less with the game */
+    if (at - enabled_us[port & 1] > 1000000) {
+        enabled_us[port & 1] = at;
+        ksceTouchSetSamplingState(port, 1);
+    }
     memset(t, 0, sizeof(*t));
     t->status = TOUCH_INTERNAL;
     rear_peek_thid = ksceKernelGetThreadId();

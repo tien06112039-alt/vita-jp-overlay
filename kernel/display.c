@@ -67,7 +67,7 @@ static void on_frame(const GameFb *fb)
     g.fb_w = fb->w;
     g.fb_h = fb->h;
 
-    if (g.game_active && g.capture_state == CAPTURE_IDLE && ++frame_n % VJO_CHECK_EVERY_FRAMES == 0) {
+    if (g.watch_screen && g.game_active && g.capture_state == CAPTURE_IDLE && ++frame_n % VJO_CHECK_EVERY_FRAMES == 0) {
         uint32_t seq = g.hook_sig_seq;
         if (region_sig_hook(fb->base, fb->pitch, fb->fmt, fb->w, fb->h, &g.hook_sig[(seq + 1) & 1]) == 0) {
             __sync_synchronize(); /* the signature is written before the bump */
