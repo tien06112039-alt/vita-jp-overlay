@@ -35,7 +35,7 @@ static int load_png(ui::Widget *plane, uint8_t *png, size_t n)
 /* The text as a picture. The compressed PNG goes first (a tenth of the memory:
  * the paf heap often cannot give a long text's 4 bytes per pixel); if the
  * system rejects it, the plain one; each is tried twice. */
-int vjo_vn_show(ui::Widget *plane, const char *utf8, int px, int max_w, int max_h, int center, float *w, float *h)
+static int vn_show_once(ui::Widget *plane, const char *utf8, int px, int max_w, int max_h, int center, float *w, float *h)
 {
     uint8_t *work, *png;
     int ok = 0;
@@ -79,4 +79,32 @@ int vjo_vn_show(ui::Widget *plane, const char *utf8, int px, int max_w, int max_
         vjo_log("text image %dx%d failed", s_layout.width, s_layout.height);
     sce_paf_free(work);
     return ok;
+}
+
+/* A long text makes a big picture, and the paf heap / texture memory may not
+ * give it. Rather than dropping the accents at once (the caller's fallback),
+ * retry with a smaller picture: first a smaller font (the whole text, if it
+ * then fits in less), then a lower picture (the text cut with "..." but still
+ * with its accents). Only when all of that fails does the caller show the
+ * unaccented text. */
+int vjo_vn_show(ui::Widget *plane, const char *utf8, int px, int max_w, int max_h, int center, float *w, float *h)
+{
+    int cur_px = px, cur_h = max_h, tries = 0;
+    while (tries++ < 8) {
+        if (vn_show_once(plane, utf8, cur_px, max_w, cur_h, center, w, h)) {
+            if (tries > 1)
+                vjo_log("text image: ok after %d steps (px %d, max_h %d)", tries, cur_px, cur_h);
+            return 1;
+        }
+        if (s_layout.px <= 0)
+            return 0; /* the layout itself failed: nothing to shrink */
+        if (tries <= 2 && s_layout.px > 18) {
+            cur_px = s_layout.px - 4; /* next smaller embedded font (18/22/27/33) */
+        } else {
+            cur_h = cur_h * 3 / 4;
+            if (cur_h < 4 * s_layout.line_h)
+                return 0;
+        }
+    }
+    return 0;
 }
