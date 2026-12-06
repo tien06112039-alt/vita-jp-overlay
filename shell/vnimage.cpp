@@ -11,6 +11,13 @@ using namespace paf;
 
 static VjoVnLayout s_layout; /* paf main thread only */
 
+/* Padding: vita-elf-create needs about 2.5 KB of free room at the end of the
+ * code segment for its SCE data. The retry code below moved the segment end
+ * into that room ("Cannot allocate 2548 bytes ... segment 1 overlaps"), so this
+ * read-only array pushes the end past the page boundary. volatile + a read in
+ * vjo_vn_show keep the linker from dropping it. */
+static const volatile unsigned char s_vjo_pad[2600] = {1};
+
 /* Loads png (n bytes) as the plane's texture. Returns 0 = ok, else the step
  * that failed (1: MemFile, 2: Surface::Load). */
 static int load_png(ui::Widget *plane, uint8_t *png, size_t n)
@@ -106,5 +113,5 @@ int vjo_vn_show(ui::Widget *plane, const char *utf8, int px, int max_w, int max_
                 return 0;
         }
     }
-    return 0;
+    return (int)s_vjo_pad[1]; /* 0: failed (the array is read only to keep it linked) */
 }
