@@ -19,6 +19,7 @@ enum VjoTrigger {
     VJO_TRIGGER_SELECT_L = 3,
     VJO_TRIGGER_SELECT_R = 4,
     VJO_TRIGGER_REAR_DOUBLE_TAP = 5,
+    VJO_TRIGGER_FRONT_DOUBLE_TAP = 6, /* two taps on the front screen */
     VJO_TRIGGER_COUNT
 };
 
