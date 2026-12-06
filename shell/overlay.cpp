@@ -79,6 +79,8 @@ struct Pane {
     float applied; /* last pos.y given to the Text; NOT_PLACED = place afresh */
     ui::Widget *img;    /* picture shown instead of the Text (body only) */
     float img_w, img_h; /* its size; img_h 0 = the Text is shown */
+    ui::Widget *tiles[VJO_VN_TILES]; /* the pictures of a long text, stacked (tiles[0] = img) */
+    int n_tiles;                     /* planes found */
 };
 #define NOT_PLACED (-1e9f)
 static Pane s_header = {NULL, NULL, NULL, HEADER_H_INITIAL, 0.0f, NOT_PLACED, NULL, 0.0f, 0.0f};
@@ -146,9 +148,15 @@ static void pane_place(Pane *p)
         y = (float)(int)y;
     if (y != p->applied) {
         p->applied = y;
-        if (p->img_h > 0.0f)
-            p->img->SetPos((float)(int)((p->img_w - BOX_W) / 2.0f), y, 0.0f);
-        else
+        if (p->img_h > 0.0f) {
+            /* y is the stack's centre; each picture's centre is below its top */
+            for (int i = 0; i < vjo_vn_tile_count() && i < p->n_tiles; i++) {
+                float top, th;
+                vjo_vn_tile_geom(i, &top, &th);
+                p->tiles[i]->SetPos((float)(int)((p->img_w - BOX_W) / 2.0f), (float)(int)(y + h / 2.0f - top - th / 2.0f),
+                                    0.0f);
+            }
+        } else
             p->text->SetPos(0.0f, y, 0.0f);
     }
 }
@@ -313,12 +321,18 @@ static void render(int new_content)
     }
     header_highlight();
     s_body.img_h = 0.0f;
-    if (s_vn[0] && vjo_vn_show(s_body.img, s_vn, ja, (int)BOX_W, VN_MAX_H, 0, &s_body.img_w, &s_body.img_h)) {
+    if (s_vn[0] && vjo_vn_show_tiles(s_body.tiles, s_body.n_tiles, s_vn, ja, (int)BOX_W, VN_MAX_H, 0, &s_body.img_w,
+                                     &s_body.img_h)) {
         s_body.text->Hide();
-        s_body.img->Show();
+        for (int i = 0; i < s_body.n_tiles; i++) {
+            if (i < vjo_vn_tile_count())
+                s_body.tiles[i]->Show();
+            else
+                s_body.tiles[i]->Hide();
+        }
     } else {
-        if (s_body.img)
-            s_body.img->Hide();
+        for (int i = 0; i < s_body.n_tiles; i++)
+            s_body.tiles[i]->Hide();
         if (s_body.text)
             s_body.text->Show();
         if (have_body) {
@@ -445,8 +459,20 @@ static void open_page(void)
     s_body.box = s_page->FindChild("vjo_body_box");
     s_body.img = s_page->FindChild("vjo_body_img");
     s_body.img_h = 0.0f;
-    if (s_body.img)
-        s_body.img->Hide();
+    s_body.n_tiles = 0;
+    {
+        static const char *const names[VJO_VN_TILES] = {"vjo_body_img",  "vjo_body_img2", "vjo_body_img3",
+                                                       "vjo_body_img4", "vjo_body_img5", "vjo_body_img6",
+                                                       "vjo_body_img7", "vjo_body_img8", "vjo_body_img9",
+                                                       "vjo_body_img10"};
+        for (int i = 0; i < VJO_VN_TILES; i++) {
+            ui::Widget *w = s_page->FindChild(names[i]);
+            if (!w)
+                break;
+            w->Hide();
+            s_body.tiles[s_body.n_tiles++] = w;
+        }
+    }
     s_separator = s_page->FindChild("vjo_separator");
     s_band_mid = s_page->FindChild("vjo_band_mid");
     s_header.h = HEADER_H_INITIAL; /* the page opens with the RCO layout */

@@ -1,6 +1,8 @@
 /* Vietnamese text as a picture on a ui::Plane (see core/vntext.h): the PNG is
  * built in memory and loaded as the plane's texture, as in
  * vitasdk-paf-component's image_to_texture sample. */
+#include <string.h>
+
 #include "paf_ui.h"
 
 extern "C" {
@@ -11,16 +13,23 @@ using namespace paf;
 
 static VjoVnLayout s_layout; /* paf main thread only */
 
-/* Padding: vita-elf-create needs about 2.5 KB of free room at the end of the
- * code segment for its SCE data. The retry code below moved the segment end
- * into that room ("Cannot allocate 2548 bytes ... segment 1 overlaps"), so this
- * read-only array pushes the end past the page boundary. volatile + a read in
- * vjo_vn_show keep the linker from dropping it. */
-static const volatile unsigned char s_vjo_pad[2600] = {1};
+/* Padding (the workflow sets the size): vita-elf-create needs ~2.5 KB of free
+ * room at the end of the code segment for its SCE data, and whether there is
+ * enough depends on the code size. The build tries several pad sizes until
+ * it links. volatile + a read below keep the linker from dropping it. */
+#define VJO_PAD_BYTES 16
+static const volatile unsigned char s_vjo_pad[VJO_PAD_BYTES] = {1};
+
+/* Geometry of the pictures of the last vjo_vn_show_tiles: top (px from the
+ * text's top) and height of each. */
+static struct {
+    float top, h;
+} s_tile[VJO_VN_TILES];
+static int s_n_tiles;
 
 /* Loads png (n bytes) as the plane's texture. Returns 0 = ok, else the step
  * that failed (1: MemFile, 2: Surface::Load). */
-static int load_png(ui::Widget *plane, uint8_t *png, size_t n)
+static int load_png(ui::Widget *plane, uint8_t *png, size_t n, const VjoVnLayout *l)
 {
     int rc = 1;
     int32_t err = 0;
@@ -30,7 +39,7 @@ static int load_png(ui::Widget *plane, uint8_t *png, size_t n)
             gutil::GetDefaultSurfacePool(), (common::SharedPtr<File> &)mem, NULL);
         rc = 2;
         if (tex.get()) {
-            plane->SetSize((float)s_layout.width, (float)s_layout.height, 0.0f);
+            plane->SetSize((float)l->width, (float)l->height, 0.0f);
             plane->SetTexture(tex);
             rc = 0;
         }
@@ -42,76 +51,136 @@ static int load_png(ui::Widget *plane, uint8_t *png, size_t n)
 /* The text as a picture. The compressed PNG goes first (a tenth of the memory:
  * the paf heap often cannot give a long text's 4 bytes per pixel); if the
  * system rejects it, the plain one; each is tried twice. */
-static int vn_show_once(ui::Widget *plane, const char *utf8, int px, int max_w, int max_h, int center, float *w, float *h)
+/* Draws the already laid-out text (layout l) on the plane. */
+static int render_layout(ui::Widget *plane, const char *utf8, const VjoVnLayout *l, int center)
 {
     uint8_t *work, *png;
     int ok = 0;
-    if (!plane || vjo_vn_layout(utf8, px, max_w, max_h, &s_layout) < 0)
+    if (!plane)
         return 0;
-    work = (uint8_t *)sce_paf_malloc((size_t)s_layout.width * (size_t)s_layout.line_h);
+    work = (uint8_t *)sce_paf_malloc((size_t)l->width * (size_t)l->line_h);
     if (!work) {
-        vjo_log("text image %dx%d: work buffer failed", s_layout.width, s_layout.height);
+        vjo_log("text image %dx%d: work buffer failed", l->width, l->height);
         return 0;
     }
     for (int attempt = 0; attempt < 4 && !ok; attempt++) {
         int compressed = attempt < 2;
-        size_t size = compressed ? vjo_vn_png_z(utf8, &s_layout, center, work, NULL, 0) : vjo_vn_png_size(&s_layout);
+        size_t size = compressed ? vjo_vn_png_z(utf8, l, center, work, NULL, 0) : vjo_vn_png_size(l);
         size_t n = 0;
         int rc;
         if (!size)
             continue;
         png = (uint8_t *)sce_paf_malloc(size);
         if (!png) {
-            vjo_log("text image %dx%d: %s png of %u bytes: no memory (try %d)", s_layout.width, s_layout.height,
+            vjo_log("text image %dx%d: %s png of %u bytes: no memory (try %d)", l->width, l->height,
                     compressed ? "compressed" : "plain", (unsigned)size, attempt + 1);
             continue;
         }
-        n = compressed ? vjo_vn_png_z(utf8, &s_layout, center, work, png, size)
-                       : vjo_vn_png(utf8, &s_layout, center, work, png, size);
-        rc = n ? load_png(plane, png, n) : 3;
+        n = compressed ? vjo_vn_png_z(utf8, l, center, work, png, size)
+                       : vjo_vn_png(utf8, l, center, work, png, size);
+        rc = n ? load_png(plane, png, n, l) : 3;
         sce_paf_free(png);
         if (rc == 0) {
-            *w = (float)s_layout.width;
-            *h = (float)s_layout.height;
             ok = 1;
             if (attempt)
-                vjo_log("text image %dx%d: ok on try %d (%s, %u bytes)", s_layout.width, s_layout.height,
+                vjo_log("text image %dx%d: ok on try %d (%s, %u bytes)", l->width, l->height,
                         attempt + 1, compressed ? "compressed" : "plain", (unsigned)n);
         } else {
-            vjo_log("text image %dx%d: %s png of %u bytes, step %d failed (try %d)", s_layout.width,
-                    s_layout.height, compressed ? "compressed" : "plain", (unsigned)n, rc, attempt + 1);
+            vjo_log("text image %dx%d: %s png of %u bytes, step %d failed (try %d)", l->width,
+                    l->height, compressed ? "compressed" : "plain", (unsigned)n, rc, attempt + 1);
         }
     }
     if (!ok)
-        vjo_log("text image %dx%d failed", s_layout.width, s_layout.height);
+        vjo_log("text image %dx%d failed", l->width, l->height);
     sce_paf_free(work);
     return ok;
 }
 
-/* A long text makes a big picture, and the paf heap / texture memory may not
- * give it. Rather than dropping the accents at once (the caller's fallback),
- * retry with a smaller picture: first a smaller font (the whole text, if it
- * then fits in less), then a lower picture (the text cut with "..." but still
- * with its accents). Only when all of that fails does the caller show the
- * unaccented text. */
+/* One picture (the subtitles strip). */
 int vjo_vn_show(ui::Widget *plane, const char *utf8, int px, int max_w, int max_h, int center, float *w, float *h)
 {
-    int cur_px = px, cur_h = max_h, tries = 0;
-    while (tries++ < 8) {
-        if (vn_show_once(plane, utf8, cur_px, max_w, cur_h, center, w, h)) {
-            if (tries > 1)
-                vjo_log("text image: ok after %d steps (px %d, max_h %d)", tries, cur_px, cur_h);
+    if (!plane || vjo_vn_layout(utf8, px, max_w, max_h, &s_layout) < 0)
+        return 0;
+    if (!render_layout(plane, utf8, &s_layout, center))
+        return 0;
+    *w = (float)s_layout.width;
+    *h = (float)s_layout.height;
+    return 1;
+}
+
+/* The system refuses to load a picture over about 65,000 pixels (a long text
+ * at full width is far more), and then the caller shows the text unaccented.
+ * So a long text is cut into several pictures of at most `budget` pixels each,
+ * stacked one under another on the planes. If the system still refuses, the
+ * budget is halved and the text redrawn. The text that does not fit on the
+ * planes is cut with "...". *w x *h is the size of the whole stack. */
+#define TILE_BUDGET_PX 60000
+int vjo_vn_show_tiles(ui::Widget **planes, int n_planes, const char *utf8, int px, int max_w, int max_h, int center,
+                      float *w, float *h)
+{
+    static VjoVnLayout all, t; /* big: kept off the stack; paf main thread only */
+    static int announced;
+    int budget = TILE_BUDGET_PX;
+    if (!announced) { /* in the log: tells which build is running */
+        announced = 1;
+        vjo_log("text image: long texts drawn as stacked pictures (build tiles-1)");
+    }
+    if (n_planes > VJO_VN_TILES)
+        n_planes = VJO_VN_TILES;
+    s_n_tiles = 0;
+    if (!planes || n_planes < 1 || vjo_vn_layout(utf8, px, max_w, max_h, &all) < 0)
+        return (int)s_vjo_pad[1]; /* 0 (the read only keeps the pad linked) */
+    for (int attempt = 0; attempt < 6; attempt++) {
+        int lpt = budget / (all.width * all.line_h), nt = 0, ok = 1;
+        if (lpt < 1)
+            lpt = 1;
+        if (all.n_lines > lpt * n_planes) { /* too tall for the planes: cut the text */
+            if (vjo_vn_layout(utf8, px, max_w, lpt * n_planes * all.line_h, &all) < 0)
+                return 0;
+            lpt = budget / (all.width * all.line_h);
+            if (lpt < 1)
+                lpt = 1;
+        }
+        for (int k = 0; k < all.n_lines && ok; k += lpt) {
+            int n = all.n_lines - k < lpt ? all.n_lines - k : lpt;
+            if (nt >= n_planes) {
+                ok = 0;
+                break;
+            }
+            t = all;
+            memmove(t.lines, all.lines + k, (size_t)n * sizeof(VjoVnLine));
+            t.n_lines = n;
+            t.height = (n * t.line_h + 1) & ~1;
+            t.truncated = all.truncated && k + n == all.n_lines;
+            if (render_layout(planes[nt], utf8, &t, center)) {
+                s_tile[nt].top = (float)(k * all.line_h);
+                s_tile[nt].h = (float)t.height;
+                nt++;
+            } else {
+                ok = 0;
+            }
+        }
+        if (ok && nt) {
+            s_n_tiles = nt;
+            *w = (float)all.width;
+            *h = (float)((all.n_lines * all.line_h + 1) & ~1);
+            if (attempt)
+                vjo_log("text image: %d pictures of %d lines ok after %d tries", nt, lpt, attempt + 1);
             return 1;
         }
-        if (s_layout.px <= 0)
-            return 0; /* the layout itself failed: nothing to shrink */
-        if (tries <= 2 && s_layout.px > 18) {
-            cur_px = s_layout.px - 4; /* next smaller embedded font (18/22/27/33) */
-        } else {
-            cur_h = cur_h * 3 / 4;
-            if (cur_h < 4 * s_layout.line_h)
-                return 0;
-        }
+        vjo_log("text image: %d lines in pictures of %d lines failed, trying smaller", all.n_lines, lpt);
+        budget /= 2;
     }
-    return (int)s_vjo_pad[1]; /* 0: failed (the array is read only to keep it linked) */
+    return 0;
+}
+
+int vjo_vn_tile_count(void)
+{
+    return s_n_tiles;
+}
+
+void vjo_vn_tile_geom(int i, float *top, float *h)
+{
+    *top = i >= 0 && i < s_n_tiles ? s_tile[i].top : 0.0f;
+    *h = i >= 0 && i < s_n_tiles ? s_tile[i].h : 0.0f;
 }

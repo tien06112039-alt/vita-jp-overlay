@@ -41,6 +41,33 @@
             <plane style="vjo_style_image" id="vjo_body_img">
               <layout_hint size="2, 2" />
             </plane>
+            <plane style="vjo_style_image" id="vjo_body_img2">
+              <layout_hint size="2, 2" />
+            </plane>
+            <plane style="vjo_style_image" id="vjo_body_img3">
+              <layout_hint size="2, 2" />
+            </plane>
+            <plane style="vjo_style_image" id="vjo_body_img4">
+              <layout_hint size="2, 2" />
+            </plane>
+            <plane style="vjo_style_image" id="vjo_body_img5">
+              <layout_hint size="2, 2" />
+            </plane>
+            <plane style="vjo_style_image" id="vjo_body_img6">
+              <layout_hint size="2, 2" />
+            </plane>
+            <plane style="vjo_style_image" id="vjo_body_img7">
+              <layout_hint size="2, 2" />
+            </plane>
+            <plane style="vjo_style_image" id="vjo_body_img8">
+              <layout_hint size="2, 2" />
+            </plane>
+            <plane style="vjo_style_image" id="vjo_body_img9">
+              <layout_hint size="2, 2" />
+            </plane>
+            <plane style="vjo_style_image" id="vjo_body_img10">
+              <layout_hint size="2, 2" />
+            </plane>
           </plane>
           <scrollbar style="_common_default_style_scrollbar" id="vjo_body_sbar_v">
             <layout_hint size="0, 0" />

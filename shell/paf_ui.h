@@ -77,6 +77,17 @@ static inline void font_px(int *ja, int *en)
  * Returns 0 if it can't (show unaccented text instead). */
 int vjo_vn_show(paf::ui::Widget *plane, const char *utf8, int px, int max_w, int max_h, int center, float *w, float *h);
 
+/* The system refuses a big picture, so a long text is drawn as several
+ * pictures stacked on planes[0..n_planes). Returns 0 if it can't (show
+ * unaccented text instead). *w x *h is the size of the whole stack; then
+ * vjo_vn_tile_count() pictures are used and vjo_vn_tile_geom(i) gives the top
+ * (from the stack's top) and height of picture i. */
+#define VJO_VN_TILES 10
+int vjo_vn_show_tiles(paf::ui::Widget **planes, int n_planes, const char *utf8, int px, int max_w, int max_h,
+                      int center, float *w, float *h);
+int vjo_vn_tile_count(void);
+void vjo_vn_tile_geom(int i, float *top, float *h);
+
 /* strip.cpp: the subtitles strip. One frame: the page is open while want
  * (closed otherwise) and rendered on a new strip_version. */
 void vjo_strip_frame(paf::Plugin *plugin, int want, unsigned version);
