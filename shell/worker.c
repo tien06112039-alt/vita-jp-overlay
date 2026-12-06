@@ -607,8 +607,11 @@ static void on_job_text(void)
     if (job_cancelled)
         return; /* for an earlier screen */
     vjo_log("subtitle text ready in %d ms", (int)((now_us() - job_started_us) / 1000));
-    if (subtitles && sentence)
-        vjo_strip_show(sentence, VJO_STRIP_SENTENCE, 1);
+    if (subtitles && sentence) {
+        /* the same text again: its translation stays, no flash of English */
+        const char *vi = job_same_text && active >= 0 ? cache_data[active].list.translation : NULL;
+        vjo_strip_show(vi ? vi : sentence, VJO_STRIP_SENTENCE, 1);
+    }
     /* The overlay waits for this job: the sentence now, the words after
      * the lookup (if the job is for the screen shown). */
     if (ov != OV_CLOSED && view_waiting && job_lookup && !job_same_text && sentence) {
@@ -820,7 +823,7 @@ static void auto_prefetch(void)
         if ((st.stable || st.quiet) && !claim_cache_for(&st))
             start_job(st.stable ? "auto: screen settled" : "auto: screen quiet", want_lookup());
     } else if (st.unsettled_ms >= UNSETTLED_US / 1000) {
-        start_job("subtitles: screen keeps changing", 0); /* no lookup every 2 s */
+        start_job("subtitles: screen keeps changing", want_lookup()); /* the same text is not translated again */
     }
 }
 
