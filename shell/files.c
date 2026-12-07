@@ -75,6 +75,14 @@ void vjo_config_load(VjoConfig *cfg, VjoArena *scratch)
         const char *def = vjo_config_default_text();
         vjo_file_write(VJO_CONFIG_PATH, def, strlen(def));
     }
+    /* replace.txt (optional): the user's own word replacements, in the config */
+    text = vjo_file_read(scratch, VJO_DATA_DIR "/replace.txt", &len);
+    if (text) {
+        if (len >= sizeof(cfg->replace))
+            len = sizeof(cfg->replace) - 1;
+        memcpy(cfg->replace, text, len);
+        cfg->replace[len] = '\0';
+    }
     vjo_arena_release(scratch, mark);
 }
 

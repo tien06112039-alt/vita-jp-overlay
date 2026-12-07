@@ -32,8 +32,9 @@
 #define BACKOFF_MIN_US    2000000LL
 #define BACKOFF_MAX_US    60000000LL
 #define JPEG_QUALITY      80
-#define SUBTITLE_GAP_US   1000000LL /* between subtitle jobs */
-#define UNSETTLED_US      2000000LL /* subtitles: a region that keeps changing is recognized this often */
+#define SUBTITLE_GAP_US   ((int64_t)cfg.subtitle_gap_ms * 1000) /* between subtitle jobs (config.ini) */
+#define AUTO_DELAY_US     ((int64_t)cfg.auto_delay_ms * 1000)     /* settled this long before a background job (config.ini) */
+#define UNSETTLED_US      ((int64_t)cfg.subtitle_refresh_ms * 1000) /* subtitles: a region that keeps changing is recognized this often (config.ini) */
 
 VjoView g_view;
 
@@ -88,6 +89,7 @@ enum { OV_CLOSED, OV_OPEN, OV_OPEN_OLD_JOB };
 static int ov = OV_CLOSED;
 static int subtitles; /* written by set_subtitles only */
 static int stable_pending;
+static int64_t stable_event_us; /* when stable_pending was set: auto_delay counts from here */
 /* The overlay waits for the running job ("Recognizing…"), or shows its
  * sentence before the lookup: job_text_list, in the job's arena, which
  * must not be shown once another job starts in it. */
@@ -97,6 +99,7 @@ typedef struct {
     int64_t until, us;
 } Backoff;
 static Backoff ocr_backoff, dict_backoff;
+static void block_note(int rc); /* below, with the background policy */
 static int64_t job_started_us;
 
 /* network job */
@@ -380,7 +383,8 @@ static void apply_config(void)
 {
     vjo_config_load(&cfg, &scratch);
     vjo_log_configure(&cfg);
-    vjo_vn_set_format(cfg.text_image);
+    vjo_vn_set_format(cfg.text_image == 3 ? 0 : cfg.text_image);
+    vjo_vn_set_native(cfg.text_image == 3);
     vjo_strip_configure(subtitles, &cfg);
     vjo_anki_configure(&cfg);
     if (vjoSetTriggers(cfg.toggle_button, cfg.subtitle_button) < 0)
@@ -561,6 +565,7 @@ static void on_job_done(void)
             start_job("the screen changed during the last one", 1);
         } else {
             stable_pending = 1; /* auto_prefetch: the screen settled now */
+            stable_event_us = now_us();
             if (subtitles)
                 vjo_strip_set_busy(0);
         }
@@ -586,8 +591,10 @@ static void on_job_done(void)
             view_show_cache();
         return;
     }
-    if (!ocr_failed && job_lookup)
+    if (!ocr_failed && job_lookup) {
         backoff_note(&dict_backoff, d->err.rc != VJO_OK);
+        block_note(d->err.rc);
+    }
     if (!job_lookup && ov == OV_OPEN) {
         /* OCR only, while the overlay shows a result or an error: that stays
          * (and its arena stays active); the strip took the sentence */
@@ -862,10 +869,62 @@ static int background_wanted(void)
     return subtitles || (cfg.ocr_mode == VJO_OCR_AUTO && want_lookup());
 }
 
+/* The start times of the last background jobs (auto_limit a minute and an hour). */
+#define BG_RING 512
+static int64_t bg_starts[BG_RING];
+/* HTTP status errors (a block page, 429): long pauses that double, so a
+ * blocked IP is not asked again and again (the block lasts longer then). */
+static Backoff block_backoff;
+
+static int background_over_limit(void)
+{
+    int64_t t = now_us();
+    int n_min = 0, n_hour = 0;
+    static int64_t logged_us; /* the log gets this at most once a minute */
+    int over;
+    for (int i = 0; i < BG_RING; i++) {
+        int64_t age = t - bg_starts[i];
+        if (!bg_starts[i] || age >= 3600000000LL)
+            continue;
+        n_hour++;
+        if (age < 60000000LL)
+            n_min++;
+    }
+    over = (cfg.auto_limit > 0 && n_min >= cfg.auto_limit) || (cfg.auto_limit_hour > 0 && n_hour >= cfg.auto_limit_hour);
+    if (over && (!logged_us || t - logged_us >= 60000000LL)) {
+        vjo_log("background recognition paused: %d in the last minute, %d in the last hour (auto_limit, auto_limit_hour)", n_min, n_hour);
+        logged_us = t;
+    }
+    return over;
+}
+
+static void start_background_job(const char *why, int lookup)
+{
+    static int next;
+    bg_starts[next] = now_us();
+    next = (next + 1) % BG_RING;
+    start_job(why, lookup);
+}
+
+/* A job's result: a status error doubles the pause (1 min up to 30 min), a good lookup ends it. */
+static void block_note(int rc)
+{
+    if (rc == -106) { /* VJO_E_STATUS: a non-2xx HTTP status */
+        block_backoff.us = block_backoff.us ? block_backoff.us * 2 : 60000000LL;
+        if (block_backoff.us > 1800000000LL)
+            block_backoff.us = 1800000000LL;
+        block_backoff.until = now_us() + block_backoff.us;
+        vjo_log("background recognition paused for %d s: HTTP status error", (int)(block_backoff.us / 1000000));
+    } else if (rc == 0) {
+        block_backoff.us = 0;
+        block_backoff.until = 0;
+    }
+}
+
 static int background_throttled(void)
 {
     int64_t t = now_us();
-    return t < ocr_backoff.until || (subtitles && t < job_started_us + SUBTITLE_GAP_US);
+    return t < ocr_backoff.until || t < block_backoff.until || t < job_started_us + SUBTITLE_GAP_US || background_over_limit();
 }
 
 /* A stable event that arrives while busy (or throttled) is kept, so the
@@ -884,11 +943,17 @@ static void auto_prefetch(void)
     st.size = sizeof(st);
     vjoGetState(&st);
     if (stable_pending) {
-        stable_pending = 0;
-        if ((st.stable || st.quiet) && !claim_cache_for(&st))
-            start_job(st.stable ? "auto: screen settled" : "auto: screen quiet", want_lookup());
+        if (!(st.stable || st.quiet)) {
+            stable_pending = 0; /* it changed again: the next settle counts */
+        } else if (now_us() - stable_event_us < AUTO_DELAY_US) {
+            return; /* settled, not for long enough yet: looked at again in a moment */
+        } else {
+            stable_pending = 0;
+            if (!claim_cache_for(&st))
+                start_background_job(st.stable ? "auto: screen settled" : "auto: screen quiet", want_lookup());
+        }
     } else if (st.unsettled_ms >= UNSETTLED_US / 1000) {
-        start_job("subtitles: screen keeps changing", want_lookup()); /* the same text is not translated again */
+        start_background_job("subtitles: screen keeps changing", want_lookup()); /* the same text is not translated again */
     }
 }
 
@@ -947,6 +1012,7 @@ static int ctl_main(SceSize args, void *argp)
             on_command();
         if (bits & (VJO_EV_REGION_STABLE | VJO_EV_REGION_QUIET)) {
             stable_pending = 1;
+            stable_event_us = now_us();
             if (job_running) {
                 VjoState st;
                 st.size = sizeof(st);

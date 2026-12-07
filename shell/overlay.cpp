@@ -331,6 +331,7 @@ static void render(int new_content)
                 s_body.tiles[i]->Hide();
         }
     } else {
+        vjo_vn_release(s_body.tiles, s_body.n_tiles);
         for (int i = 0; i < s_body.n_tiles; i++)
             s_body.tiles[i]->Hide();
         if (s_body.text)

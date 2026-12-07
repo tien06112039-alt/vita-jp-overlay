@@ -85,6 +85,8 @@ int vjo_vn_show(paf::ui::Widget *plane, const char *utf8, int px, int max_w, int
 #define VJO_VN_TILES 10
 int vjo_vn_show_tiles(paf::ui::Widget **planes, int n_planes, const char *utf8, int px, int max_w, int max_h,
                       int center, float *w, float *h);
+/* Frees the memory of the pictures on planes[0..n_planes) (hidden planes keep it). */
+void vjo_vn_release(paf::ui::Widget **planes, int n_planes);
 int vjo_vn_tile_count(void);
 void vjo_vn_tile_geom(int i, float *top, float *h);
 

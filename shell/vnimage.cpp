@@ -108,6 +108,36 @@ int vjo_vn_show(ui::Widget *plane, const char *utf8, int px, int max_w, int max_
     return 1;
 }
 
+/* A plane keeps the texture of the text it showed last, hidden or not, so the
+ * old text's pictures and the new one's exist together (and the planes the
+ * new text does not use keep theirs): on a long text, or going through the
+ * history, that is when the system runs out of memory. A 2 x 2 transparent
+ * picture replaces the big one before a new text is drawn. */
+static uint8_t s_has_tex[VJO_VN_TILES];
+
+void vjo_vn_release(ui::Widget **planes, int n_planes)
+{
+    static VjoVnLayout blank;
+    uint8_t png[512], work[4];
+    size_t len = 0;
+    for (int i = 0; planes && i < n_planes && i < VJO_VN_TILES; i++) {
+        if (!s_has_tex[i] || !planes[i])
+            continue;
+        if (!len) {
+            ::memset(&blank, 0, sizeof(blank));
+            blank.px = 18;
+            blank.width = 2;
+            blank.height = 2;
+            blank.line_h = 2;
+            len = vjo_vn_png("", &blank, 0, work, png, sizeof(png));
+            if (!len)
+                return;
+        }
+        if (load_png(planes[i], png, len, &blank) == 0)
+            s_has_tex[i] = 0;
+    }
+}
+
 /* The system refuses to load a picture over about 65,000 pixels (a long text
  * at full width is far more), and then the caller shows the text unaccented.
  * So a long text is cut into several pictures of at most `budget` pixels each,
@@ -124,15 +154,17 @@ int vjo_vn_show_tiles(ui::Widget **planes, int n_planes, const char *utf8, int p
     int budget = s_budget;
     if (!announced) { /* in the log: tells which build is running */
         announced = 1;
-        vjo_log("text image: long texts drawn as stacked pictures (build tiles-2)");
+        vjo_log("text image: long texts drawn as stacked pictures (build tiles-3)");
     }
     if (n_planes > VJO_VN_TILES)
         n_planes = VJO_VN_TILES;
+    const int n_all = n_planes; /* n_planes may shrink below; all planes get released */
     s_n_tiles = 0;
     if (!planes || n_planes < 1 || vjo_vn_layout(utf8, px, max_w, max_h, &all) < 0)
         return (int)s_vjo_pad[1]; /* 0 (the read only keeps the pad linked) */
     for (int attempt = 0; attempt < 10; attempt++) {
         int lpt = budget / (all.width * all.line_h), nt = 0, ok = 1;
+        vjo_vn_release(planes, n_all); /* the old text's pictures first */
         if (lpt < 1)
             lpt = 1;
         if (all.n_lines > lpt * n_planes) { /* too tall for the planes: cut the text */
@@ -154,6 +186,7 @@ int vjo_vn_show_tiles(ui::Widget **planes, int n_planes, const char *utf8, int p
             t.height = (n * t.line_h + 1) & ~1;
             t.truncated = all.truncated && k + n == all.n_lines;
             if (render_layout(planes[nt], utf8, &t, center)) {
+                s_has_tex[nt] = 1;
                 s_tile[nt].top = (float)(k * all.line_h);
                 s_tile[nt].h = (float)t.height;
                 nt++;
