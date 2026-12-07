@@ -25,4 +25,10 @@ enum { VJO_PRONOUNS_OFF = 0, VJO_PRONOUNS_TA_NGUOI = 1, VJO_PRONOUNS_TAO_MAY = 2
  * out of memory. "bạn" meaning friend (bạn bè, người bạn...) is kept. */
 char *vjo_tr_pronouns(VjoArena *a, char *text, int style);
 
+/* replace.txt: lines "from = to" (or "from -> to"; ; or # starts a comment).
+ * Whole words or phrases, in this form, Capitalized and UPPER; the longest
+ * one wins; an empty "to" deletes the word. text itself if there are no
+ * rules, nothing to replace or out of memory. */
+char *vjo_tr_replace(VjoArena *a, char *text, const char *rules);
+
 #endif

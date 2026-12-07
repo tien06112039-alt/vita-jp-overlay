@@ -219,6 +219,7 @@ int vjo_overlay_lookup(VjoArena *a, const VjoPlatform *p, const VjoConfig *cfg, 
             vi = NULL;
         } else {
             vi = vjo_tr_pronouns(a, vi, cfg->pronouns);
+            vi = vjo_tr_replace(a, vi, cfg->replace);
             if (cfg->remove_accents)
                 vjo_tr_remove_accents(vi);
         }

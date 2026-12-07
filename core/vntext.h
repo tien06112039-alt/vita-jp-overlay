@@ -28,6 +28,10 @@ typedef struct {
  * once loaded. Anything else = 0. */
 void vjo_vn_set_format(int fmt);
 
+/* on: the system font is known to have the Vietnamese letters (a font installed
+ * with fontRedirect), so vjo_vn_needed says 0 and the text is drawn as text. */
+void vjo_vn_set_native(int on);
+
 /* Whether the text has anything outside ASCII (else the system font does). */
 int vjo_vn_needed(const char *utf8);
 

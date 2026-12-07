@@ -57,8 +57,17 @@ static int advance(const VnFont *f, uint32_t cp)
     return g ? g->adv : 0;
 }
 
+static int s_native;
+
+void vjo_vn_set_native(int on)
+{
+    s_native = on != 0;
+}
+
 int vjo_vn_needed(const char *utf8)
 {
+    if (s_native) /* the system font has the letters (fontRedirect): no pictures */
+        return 0;
     for (; utf8 && *utf8; utf8++)
         if ((unsigned char)*utf8 >= 0x80)
             return 1;

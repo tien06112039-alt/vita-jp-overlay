@@ -34,14 +34,20 @@ typedef struct {
     int dictionary;           /* VJO_DICT_* */
     char api_key[VJO_DICT_COUNT][128]; /* indexed by VJO_DICT_* */
     int pronouns; /* VJO_PRONOUNS_* */
+    char replace[4096];       /* replace.txt: the user's own replacements (not in config.ini) */
     int remove_accents;       /* 0/1: show Vietnamese without accents */
-    int text_image;           /* 0 rgba, 1 gray, 2 palette: pixel format of the text pictures */
+    int text_image;           /* 0 rgba, 1 gray, 2 palette: pixel format of the text pictures; 3 system font, no pictures */
     int non_japanese_filter;  /* VJO_FILTER_NONE | VJO_FILTER_LINES */
     int font_size_ja;         /* 8..40: header, headwords, readings */
     int font_size_en;         /* 8..40: meanings, rank, messages */
     int toggle_button;        /* enum VjoTrigger */
     int subtitle_button;      /* enum VjoTrigger, != toggle_button */
     int ocr_mode;             /* VJO_OCR_* */
+    int subtitle_gap_ms;      /* least time between two background jobs for the subtitles (500..30000) */
+    int subtitle_refresh_ms;  /* subtitles: a region that keeps changing is recognized this often (500..30000) */
+    int auto_delay_ms;        /* background jobs: the screen must stay settled this long first (0..10000) */
+    int auto_limit;           /* background jobs at most this many a minute (0 = no limit, 1..60) */
+    int auto_limit_hour;      /* ... and this many an hour (0 = no limit, 1..500) */
     char log_host[64];        /* "" = UDP log off */
     int log_file;             /* 0/1 */
     int history;              /* 0/1: append each translation to ux0:data/VitaJPOverlay/history.txt */

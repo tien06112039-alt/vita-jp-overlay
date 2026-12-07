@@ -68,6 +68,11 @@ void vjo_config_defaults(VjoConfig *c)
     c->toggle_button = VJO_TRIGGER_FRONT_DOUBLE_TAP;
     c->subtitle_button = VJO_TRIGGER_SELECT_R;
     c->ocr_mode = VJO_OCR_ON_PRESS;
+    c->subtitle_gap_ms = 4000;
+    c->subtitle_refresh_ms = 8000;
+    c->auto_delay_ms = 1000;
+    c->auto_limit = 6;
+    c->auto_limit_hour = 80;
     c->history = 0;
     vjo_snprintf(c->anki_deck, sizeof(c->anki_deck), "Default");
     vjo_snprintf(c->anki_note_type, sizeof(c->anki_note_type), "Lapis");
@@ -85,7 +90,9 @@ const char *vjo_config_default_text(void)
            "remove_accents = off\n"
            "; Vietnamese text is drawn as pictures. If long texts lose their accents (not\n"
            "; enough memory), try gray, then palette: smaller pictures, same look.\n"
-           "; rgba | gray | palette\n"
+           "; system: no pictures, the system font draws it (only if you installed a font with\n"
+           "; Vietnamese letters, e.g. with fontInstaller)\n"
+           "; rgba | gray | palette | system\n"
            "text_image = rgba\n"
            "; off | ta_nguoi | tao_may\n"
            "pronouns = off\n"
@@ -111,6 +118,20 @@ const char *vjo_config_default_text(void)
            "; auto: recognize text in the background when the region changes (instant overlay)\n"
            "; on_press: recognize only when the overlay is opened\n"
            "ocr_mode = on_press\n"
+           "\n"
+           "; Background recognition (subtitles, and ocr_mode = auto). Google's free translate\n"
+           "; endpoint blocks an IP that asks too often (reports say about 100 requests an\n"
+           "; hour), so these keep the pace down. Seconds (0.5-30, one decimal): the least\n"
+           "; time between two recognitions,\n"
+           "subtitle_gap = 4\n"
+           "; ... and how often a region that keeps changing (a video behind the text) is\n"
+           "; recognized anyway. A text that did not change is not translated again.\n"
+           "subtitle_refresh = 8\n"
+           "; seconds (0-10): the screen must stay still this long before it is recognized\n"
+           "auto_delay = 1\n"
+           "; at most this many recognitions a minute (0 = no limit, 1-60) and an hour (1-500)\n"
+           "auto_limit = 6\n"
+           "auto_limit_hour = 80\n"
            "\n"
            "; Debugging: IP of a computer running tools/udp_log_listener.py (empty = off)\n"
            "log_host =\n"
@@ -243,6 +264,32 @@ static int parse_int(const char *s, int *out)
         v = v * 10 + (*s - '0');
     }
     *out = (int)v;
+    return 0;
+}
+
+/* "2", "2.5": seconds, into milliseconds (min_ms..max_ms). */
+static int parse_seconds(const char *s, int *out_ms, int min_ms, int max_ms)
+{
+    int whole = 0, tenth = 0, digits = 0;
+    for (; *s >= '0' && *s <= '9'; s++) {
+        whole = whole * 10 + (*s - '0');
+        if (++digits > 3)
+            return -1;
+    }
+    if (!digits)
+        return -1;
+    if (*s == '.') {
+        s++;
+        if (*s < '0' || *s > '9')
+            return -1;
+        tenth = *s++ - '0';
+    }
+    if (*s)
+        return -1;
+    whole = whole * 1000 + tenth * 100;
+    if (whole < min_ms || whole > max_ms)
+        return -1;
+    *out_ms = whole;
     return 0;
 }
 
@@ -385,6 +432,30 @@ static void set_kv(VjoConfig *c, const char *key, const char *val)
             c->remove_accents = 0;
         else
             warn(c, "%s: invalid value '%s'", key, val);
+    } else if (vjo_ieq(key, "subtitle_gap") || vjo_ieq(key, "subtitle_refresh")) {
+        int ms;
+        if (parse_seconds(val, &ms, 500, 30000) == 0)
+            *(vjo_ieq(key, "subtitle_gap") ? &c->subtitle_gap_ms : &c->subtitle_refresh_ms) = ms;
+        else
+            warn(c, "%s: invalid value '%s' (0.5-30 seconds)", key, val);
+    } else if (vjo_ieq(key, "auto_delay")) {
+        int ms;
+        if (parse_seconds(val, &ms, 0, 10000) == 0)
+            c->auto_delay_ms = ms;
+        else
+            warn(c, "%s: invalid value '%s' (0-10 seconds)", key, val);
+    } else if (vjo_ieq(key, "auto_limit")) {
+        int v;
+        if (parse_int(val, &v) == 0 && v >= 0 && v <= 60)
+            c->auto_limit = v;
+        else
+            warn(c, "%s: invalid value '%s' (0-60)", key, val);
+    } else if (vjo_ieq(key, "auto_limit_hour")) {
+        int v;
+        if (parse_int(val, &v) == 0 && v >= 0 && v <= 500)
+            c->auto_limit_hour = v;
+        else
+            warn(c, "%s: invalid value '%s' (0-500)", key, val);
     } else if (vjo_ieq(key, "text_image")) {
         if (vjo_ieq(val, "rgba"))
             c->text_image = 0;
@@ -392,6 +463,8 @@ static void set_kv(VjoConfig *c, const char *key, const char *val)
             c->text_image = 1;
         else if (vjo_ieq(val, "palette"))
             c->text_image = 2;
+        else if (vjo_ieq(val, "system"))
+            c->text_image = 3;
         else
             warn(c, "%s: invalid value '%s'", key, val);
     } else if (vjo_ieq(key, "non_japanese_filter")) {
