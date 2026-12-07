@@ -48,6 +48,9 @@ typedef struct {
     int auto_delay_ms;        /* background jobs: the screen must stay settled this long first (0..10000) */
     int auto_limit;           /* background jobs at most this many a minute (0 = no limit, 1..60) */
     int auto_limit_hour;      /* ... and this many an hour (0 = no limit, 1..500) */
+    int modes[3];             /* the subtitle button cycles these: 1 auto, 2 panel, 3 tap-to-strip */
+    int n_modes;
+    int tap_hold_ms;          /* mode 3: how long a result stays in the strip (0 = until the next tap) */
     char log_host[64];        /* "" = UDP log off */
     int log_file;             /* 0/1 */
     int history;              /* 0/1: append each translation to ux0:data/VitaJPOverlay/history.txt */

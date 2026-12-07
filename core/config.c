@@ -73,6 +73,11 @@ void vjo_config_defaults(VjoConfig *c)
     c->auto_delay_ms = 1000;
     c->auto_limit = 6;
     c->auto_limit_hour = 80;
+    c->modes[0] = 2;
+    c->modes[1] = 3;
+    c->modes[2] = 1;
+    c->n_modes = 3;
+    c->tap_hold_ms = 8000;
     c->history = 0;
     vjo_snprintf(c->anki_deck, sizeof(c->anki_deck), "Default");
     vjo_snprintf(c->anki_note_type, sizeof(c->anki_note_type), "Lapis");
@@ -132,6 +137,18 @@ const char *vjo_config_default_text(void)
            "; at most this many recognitions a minute (0 = no limit, 1-60) and an hour (1-500)\n"
            "auto_limit = 6\n"
            "auto_limit_hour = 80\n"
+           "\n"
+           "; The three ways to use it. The subtitle button (select+r) goes through them in\n"
+           "; this order, each press to the next:\n"
+           ";   1 = auto: the subtitles translate by themselves\n"
+           ";   2 = the translation panel (rear double tap): history, words; the game's\n"
+           ";       buttons do not work while it is open\n"
+           ";   3 = tap to translate (rear double tap): the translation comes in the strip at\n"
+           ";       the top, and the game keeps its buttons\n"
+           "; Leave a number out to skip that mode (modes = 2 1 is the old on/off).\n"
+           "modes = 2 3 1\n"
+           "; mode 3: seconds the translation stays on screen (0 = until the next tap)\n"
+           "tap_hold = 8\n"
            "\n"
            "; Debugging: IP of a computer running tools/udp_log_listener.py (empty = off)\n"
            "log_host =\n"
@@ -450,6 +467,32 @@ static void set_kv(VjoConfig *c, const char *key, const char *val)
             c->auto_limit = v;
         else
             warn(c, "%s: invalid value '%s' (0-60)", key, val);
+    } else if (vjo_ieq(key, "modes")) {
+        int n = 0, seen = 0, ok = 1, m[3];
+        for (const char *q = val; *q; q++) {
+            if (*q >= '1' && *q <= '3') {
+                int v = *q - '0';
+                if (seen & (1 << v) || n >= 3)
+                    ok = 0;
+                else
+                    m[n++] = v, seen |= 1 << v;
+            } else if (*q != ' ' && *q != ',' && *q != '\t') {
+                ok = 0;
+            }
+        }
+        if (ok && n > 0) {
+            for (int i = 0; i < n; i++)
+                c->modes[i] = m[i];
+            c->n_modes = n;
+        } else {
+            warn(c, "%s: invalid value '%s' (numbers 1-3, like \"2 3 1\")", key, val);
+        }
+    } else if (vjo_ieq(key, "tap_hold")) {
+        int ms;
+        if (parse_seconds(val, &ms, 0, 60000) == 0)
+            c->tap_hold_ms = ms;
+        else
+            warn(c, "%s: invalid value '%s' (0-60 seconds)", key, val);
     } else if (vjo_ieq(key, "auto_limit_hour")) {
         int v;
         if (parse_int(val, &v) == 0 && v >= 0 && v <= 500)
