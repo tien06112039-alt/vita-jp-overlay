@@ -88,6 +88,16 @@ static char title_id[12];   /* set while a game is active ("" otherwise) */
 enum { OV_CLOSED, OV_OPEN, OV_OPEN_OLD_JOB };
 static int ov = OV_CLOSED;
 static int subtitles; /* written by set_subtitles only */
+/* The three ways to use it; the subtitle button cycles them (config modes):
+ * 1 = auto (the subtitles), 2 = the overlay panel (it takes the game's buttons
+ * while open), 3 = a tap translates into the strip at the top (the game keeps
+ * its buttons). Written by set_mode only. */
+static int mode = 2;
+static int tap_mode;             /* mode 3 */
+static int job_for_strip;        /* the running job was started by a tap in mode 3 */
+static int64_t strip_hold_until; /* the strip shows a tap's result or a mode notice until then */
+#define TAP_NOTICE_US 2500000LL
+#define TAP_HOLD_US   ((int64_t)cfg.tap_hold_ms * 1000)
 static int stable_pending;
 static int64_t stable_event_us; /* when stable_pending was set: auto_delay counts from here */
 /* The overlay waits for the running job ("Recognizing…"), or shows its
@@ -373,7 +383,7 @@ static void start_job(const char *why, int lookup)
     job_started_us = now_us();
     __sync_synchronize();
     sceKernelSetEventFlag(net_evf, NET_EV_JOB);
-    if (subtitles)
+    if (subtitles || job_for_strip)
         vjo_strip_set_busy(1);
 }
 
@@ -385,7 +395,7 @@ static void apply_config(void)
     vjo_log_configure(&cfg);
     vjo_vn_set_format(cfg.text_image == 3 ? 0 : cfg.text_image);
     vjo_vn_set_native(cfg.text_image == 3);
-    vjo_strip_configure(subtitles, &cfg);
+    vjo_strip_configure(subtitles || tap_mode || strip_hold_until != 0, &cfg);
     vjo_anki_configure(&cfg);
     if (vjoSetTriggers(cfg.toggle_button, cfg.subtitle_button) < 0)
         vjo_log("kernel refused the buttons: keeping the previous ones");
@@ -566,15 +576,21 @@ static void on_job_done(void)
         } else {
             stable_pending = 1; /* auto_prefetch: the screen settled now */
             stable_event_us = now_us();
-            if (subtitles)
+            if (job_for_strip) /* a tap's: the newest screen is recognized instead */
+                start_job("the screen changed during the last one", vjo_config_api_key(&cfg)[0] && now_us() >= dict_backoff.until);
+            else if (subtitles)
                 vjo_strip_set_busy(0);
         }
         return;
     }
     ocr_failed = d->failed_stage == VJO_STAGE_OCR;
     backoff_note(&ocr_backoff, ocr_failed);
-    if (subtitles)
+    if (subtitles || job_for_strip)
         strip_show_result(d);
+    if (job_for_strip) { /* a tap's result stays a while */
+        job_for_strip = 0;
+        strip_hold_until = cfg.tap_hold_ms > 0 ? now_us() + TAP_HOLD_US : 0;
+    }
     if (job_same_text) {
         /* The cached result's text: that result (its arena stays active)
          * is this screen's. A region change meanwhile cleared cache_ok, but
@@ -631,7 +647,7 @@ static void on_job_text(void)
     if (job_cancelled)
         return; /* for an earlier screen */
     vjo_log("subtitle text ready in %d ms", (int)((now_us() - job_started_us) / 1000));
-    if (subtitles && sentence) {
+    if ((subtitles || job_for_strip) && sentence) {
         /* the same text again: its translation stays, no flash of English */
         const char *vi = job_same_text && active >= 0 ? cache_data[active].list.translation : NULL;
         vjo_strip_show(vi ? vi : sentence, VJO_STRIP_SENTENCE, 1);
@@ -683,17 +699,103 @@ static void set_subtitles(int on)
     start_job("subtitles on", want_lookup()); /* if one runs, its result comes */
 }
 
-/* subtitle_button: from the full overlay, everything closes. */
+/* A line in the strip for a moment (a mode, an error). */
+static void strip_notice(const char *text, int kind)
+{
+    vjo_strip_configure(1, &cfg);
+    vjo_strip_show(text, kind, 0);
+    strip_hold_until = now_us() + TAP_NOTICE_US;
+}
+
+/* Hides what the strip shows once its time is up (not the subtitles', they own it). */
+static void strip_tick(void)
+{
+    if (!strip_hold_until || job_for_strip || now_us() < strip_hold_until)
+        return;
+    strip_hold_until = 0;
+    if (subtitles)
+        return;
+    if (!tap_mode)
+        vjo_strip_configure(0, &cfg);
+    vjo_strip_show("", VJO_STRIP_SENTENCE, 0);
+}
+
+static void set_mode(int m, int notice)
+{
+    if (m == mode)
+        return;
+    if (subtitles)
+        set_subtitles(0);
+    if (tap_mode) {
+        tap_mode = 0;
+        job_for_strip = 0;
+        strip_hold_until = 0;
+        vjo_strip_configure(0, &cfg);
+        vjo_strip_show("", VJO_STRIP_SENTENCE, 0);
+    }
+    mode = m;
+    vjo_log("mode %d", m);
+    if (m == 1) {
+        set_subtitles(1);
+    } else if (m == 3) {
+        tap_mode = 1;
+        vjo_strip_configure(1, &cfg);
+        if (notice)
+            strip_notice("Chế độ 3: chạm để dịch, vẫn bấm nút chơi game được", VJO_STRIP_STATUS);
+    } else if (notice) {
+        strip_notice("Chế độ 2: bảng dịch (đang mở thì không bấm được nút game)", VJO_STRIP_STATUS);
+    }
+}
+
+static int next_mode(void)
+{
+    for (int i = 0; i < cfg.n_modes; i++)
+        if (cfg.modes[i] == mode)
+            return cfg.modes[(i + 1) % cfg.n_modes];
+    return cfg.n_modes > 0 ? cfg.modes[0] : 2;
+}
+
+/* Mode 3: the tap translates into the strip. */
+static void tap_translate(void)
+{
+    VjoState st;
+    const VjoOverlayData *d = active >= 0 ? &cache_data[active] : NULL;
+    if (job_running) /* it is recognizing already */
+        return;
+    if (mem_uid < 0 && mem_alloc() < 0) {
+        strip_notice("Không đủ bộ nhớ", VJO_STRIP_ERROR);
+        return;
+    }
+    apply_config();
+    st.size = sizeof(st);
+    vjoGetState(&st);
+    if (st.alloc_status == VJO_ALLOC_FAIL) {
+        strip_notice("Không đủ bộ nhớ để chụp màn hình", VJO_STRIP_ERROR);
+        return;
+    }
+    strip_hold_until = 0;
+    if (d && d->sentence && cache_ok && d->list.translation && shows_screen(cache_scene, cache_seq, &st)) {
+        vjo_strip_show(d->list.translation, VJO_STRIP_SENTENCE, 0); /* this screen is translated already */
+        strip_hold_until = cfg.tap_hold_ms > 0 ? now_us() + TAP_HOLD_US : 0;
+        return;
+    }
+    vjo_strip_show("Đang dịch…", VJO_STRIP_STATUS, 1);
+    job_for_strip = 1;
+    start_job("tap, strip", vjo_config_api_key(&cfg)[0] && now_us() >= dict_backoff.until);
+}
+
+/* subtitle_button: through the modes (config modes); from the full overlay,
+ * everything closes. */
 static void on_subtitle(void)
 {
     if (!game_active())
         return;
     if (ov != OV_CLOSED) {
         close_overlay();
-        if (subtitles)
-            set_subtitles(0);
+        set_mode(2, 0);
     } else {
-        set_subtitles(!subtitles);
+        apply_config(); /* modes may have changed */
+        set_mode(next_mode(), 1);
     }
 }
 
@@ -831,8 +933,7 @@ static void on_game_exit(void)
 {
     pending_pid = 0;
     close_overlay();
-    if (subtitles)
-        set_subtitles(0);
+    set_mode(2, 0);
     /* Free memory unless the network thread still uses it. */
     if (!net_busy())
         mem_free();
@@ -845,8 +946,7 @@ static void on_game_start(void)
 {
     VjoState st;
     stable_pending = 0;
-    if (subtitles) /* over a game, without its exit: the strip goes */
-        set_subtitles(0);
+    set_mode(2, 0); /* over a game, without its exit: the strip goes */
     st.size = sizeof(st);
     vjoGetState(&st);
     title_id[0] = '\0';
@@ -858,6 +958,8 @@ static void on_trigger(void)
 {
     if (ov != OV_CLOSED)
         close_overlay();
+    else if (game_active() && tap_mode)
+        tap_translate();
     else if (game_active())
         open_overlay();
 }
@@ -1021,6 +1123,7 @@ static int ctl_main(SceSize args, void *argp)
             }
         }
         auto_prefetch();
+        strip_tick();
         warm_connections();
         if (!game_active() && !net_busy() && mem_uid >= 0 && ov == OV_CLOSED)
             mem_free();
