@@ -64,6 +64,11 @@ typedef struct {
     int strip_ruby_room;      /* a sentence keeps room for readings (they can come: an API key is set) */
     VjoStripRuby strip_ruby[VJO_STRIP_RUBY_MAX]; /* the sentence's readings, once looked up */
     int strip_n_ruby;
+    /* the mode label in the top left corner, for a moment (strip.cpp) */
+    int toast_on;             /* stored atomically */
+    int toast_bad;            /* its page would not open (an old vitajpoverlay.rco): stored atomically */
+    unsigned toast_version;
+    char toast_text[48];
 } VjoView;
 
 extern VjoView g_view;
@@ -92,6 +97,8 @@ void vjo_strip_configure(int on, const VjoConfig *cfg);
  * fit), and its busy mark. A new text has no readings. */
 void vjo_strip_show(const char *text, int kind, int busy);
 void vjo_strip_set_busy(int busy);
+/* "" hides it */
+void vjo_toast_show(const char *text);
 /* The readings of the strip's sentence from words, a lookup of it. */
 void vjo_strip_show_readings(VjoArena *scratch, const VjoEntryList *words);
 

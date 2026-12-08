@@ -4,6 +4,7 @@
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/ctrl.h>
 
 #include "../core/regions.h"
 #include "../core/vntext.h"
@@ -707,9 +708,27 @@ static void strip_notice(const char *text, int kind)
     strip_hold_until = now_us() + TAP_NOTICE_US;
 }
 
+/* The mode label in the top left corner for a moment; the strip says it
+ * instead if the label's page is missing (an old vitajpoverlay.rco). */
+static int64_t toast_until;
+
+static void mode_notice(const char *text)
+{
+    if (__atomic_load_n(&g_view.toast_bad, __ATOMIC_ACQUIRE)) {
+        strip_notice(text, VJO_STRIP_STATUS);
+        return;
+    }
+    vjo_toast_show(text);
+    toast_until = now_us() + TAP_NOTICE_US;
+}
+
 /* Hides what the strip shows once its time is up (not the subtitles', they own it). */
 static void strip_tick(void)
 {
+    if (toast_until && now_us() >= toast_until) {
+        toast_until = 0;
+        vjo_toast_show("");
+    }
     if (!strip_hold_until || job_for_strip || now_us() < strip_hold_until)
         return;
     strip_hold_until = 0;
@@ -737,13 +756,15 @@ static void set_mode(int m, int notice)
     vjo_log("mode %d", m);
     if (m == 1) {
         set_subtitles(1);
+        if (notice)
+            mode_notice("Chế độ auto");
     } else if (m == 3) {
         tap_mode = 1;
         vjo_strip_configure(1, &cfg);
         if (notice)
-            strip_notice("Chế độ 3: chạm để dịch, vẫn bấm nút chơi game được", VJO_STRIP_STATUS);
+            mode_notice("Chế độ vừa chơi vừa dịch");
     } else if (notice) {
-        strip_notice("Chế độ 2: bảng dịch (đang mở thì không bấm được nút game)", VJO_STRIP_STATUS);
+        mode_notice("Chế độ bình thường");
     }
 }
 
@@ -797,6 +818,62 @@ static void on_subtitle(void)
         apply_config(); /* modes may have changed */
         set_mode(next_mode(), 1);
     }
+}
+
+/* The subtitle button's buttons; 0 for a tap trigger (no long press there). */
+static uint32_t subtitle_mask(void)
+{
+    switch (cfg.subtitle_button) {
+    case VJO_TRIGGER_SELECT:
+        return SCE_CTRL_SELECT;
+    case VJO_TRIGGER_START:
+        return SCE_CTRL_START;
+    case VJO_TRIGGER_L_R:
+        return SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER;
+    case VJO_TRIGGER_SELECT_L:
+        return SCE_CTRL_SELECT | SCE_CTRL_LTRIGGER;
+    case VJO_TRIGGER_SELECT_R:
+        return SCE_CTRL_SELECT | SCE_CTRL_RTRIGGER;
+    default:
+        return 0;
+    }
+}
+
+static int sub_pending;      /* the subtitle button went down: a short or a long press? */
+static int64_t sub_press_us;
+
+/* The subtitle button went down. Over a game it waits to see whether it is
+ * held (a long press: mode 3), else the short press acts when it is let go. */
+static void on_subtitle_press(void)
+{
+    if (ov != OV_CLOSED || !game_active()) {
+        on_subtitle();
+        return;
+    }
+    apply_config(); /* long_press may have changed */
+    if (cfg.long_press_ms > 0 && subtitle_mask()) {
+        sub_pending = 1;
+        sub_press_us = now_us();
+    } else {
+        on_subtitle();
+    }
+}
+
+static void sub_poll(void)
+{
+    VjoInput in;
+    uint32_t want = subtitle_mask();
+    if (!sub_pending)
+        return;
+    if (want && vjoPollInput(&in) >= 0 && (in.buttons & want) == want) {
+        if (now_us() - sub_press_us >= (int64_t)cfg.long_press_ms * 1000) {
+            sub_pending = 0; /* held: mode 3 on, or off again */
+            set_mode(tap_mode ? 2 : 3, 1);
+        }
+        return;
+    }
+    sub_pending = 0; /* let go early: a short press */
+    on_subtitle();
 }
 
 /* L/R in the overlay: an earlier/later translation. From the live result, L
@@ -1105,7 +1182,8 @@ static int ctl_main(SceSize args, void *argp)
         if (bits & VJO_EV_TRIGGER)
             on_trigger();
         if (bits & VJO_EV_SUBTITLE)
-            on_subtitle();
+            on_subtitle_press();
+        sub_poll();
         if (job_running && job_text_ready)
             on_job_text();
         if (job_running && job_done)

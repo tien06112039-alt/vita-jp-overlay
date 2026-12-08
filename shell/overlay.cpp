@@ -693,15 +693,16 @@ static void frame_body(unsigned version, unsigned anki_version);
 
 static void frame(void *arg)
 {
-    int want_open, want_strip;
-    unsigned version, anki_version, strip_version;
+    int want_open, want_strip, want_toast;
+    unsigned version, anki_version, strip_version, toast_version;
+    char toast_text[sizeof(g_view.toast_text)];
     (void)arg;
 
     /* Runs on SceShell's paf main thread every frame: while closed, skip the
      * lock unless an open is published (a store under the lock; a stale read
      * only delays the open by a frame). */
-    if (!s_page && !vjo_strip_is_open() && !__atomic_load_n(&g_view.open, __ATOMIC_ACQUIRE) &&
-        !__atomic_load_n(&g_view.strip_on, __ATOMIC_ACQUIRE))
+    if (!s_page && !vjo_strip_is_open() && !vjo_toast_is_open() && !__atomic_load_n(&g_view.open, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&g_view.strip_on, __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_view.toast_on, __ATOMIC_ACQUIRE))
         return;
     vjo_view_lock();
     want_open = g_view.open;
@@ -709,10 +710,15 @@ static void frame(void *arg)
     anki_version = g_view.anki_version;
     want_strip = g_view.strip_on && g_view.strip_text[0] && !want_open;
     strip_version = g_view.strip_version;
+    want_toast = g_view.toast_on && g_view.toast_text[0];
+    toast_version = g_view.toast_version;
+    for (size_t i = 0; i < sizeof(toast_text); i++)
+        toast_text[i] = g_view.toast_text[i];
     vjo_view_unlock();
 
     /* the strip first: it closes before the overlay opens */
     vjo_strip_frame(s_plugin, want_strip, strip_version);
+    vjo_toast_frame(s_plugin, want_toast, toast_version, toast_text);
 
     if (want_open && !s_page) {
         open_page();

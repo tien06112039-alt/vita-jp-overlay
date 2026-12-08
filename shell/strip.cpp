@@ -180,7 +180,7 @@ static void strip_render(void)
                    ruby_px != s_ruby_px || s_fresh;
     if (text_changed) {
         s_vn[0] = '\0';
-        if (kind == VJO_STRIP_SENTENCE && vjo_vn_needed(g_view.strip_text)) {
+        if (vjo_vn_needed(g_view.strip_text)) { /* a status too: the system font has no accents */
             sceClibSnprintf(s_vn, sizeof(s_vn), "%s", g_view.strip_text);
             ruby_px = 0;
         }
@@ -367,3 +367,62 @@ void vjo_strip_frame(Plugin *plugin, int want, unsigned version)
     strip_fit();
 }
 
+/* ---- the mode label ---- */
+
+#define TOAST_PAD 6.0f
+#define TOAST_MARGIN 8.0f
+#define TOAST_PX 18
+
+static ui::Scene *s_toast_page;
+static ui::Widget *s_toast, *s_toast_img;
+static unsigned s_toast_seen;
+
+int vjo_toast_is_open(void)
+{
+    return s_toast_page != NULL;
+}
+
+/* One frame: the page is open while want, and the text drawn again on a new
+ * version. Without the page (an old vitajpoverlay.rco) it stays off and the
+ * control thread uses the strip instead (toast_bad). */
+void vjo_toast_frame(Plugin *plugin, int want, unsigned version, const char *text)
+{
+    float w, h, bw, bh;
+    if (want && !s_toast_page) {
+        Plugin::PageOpenParam param;
+        if (__atomic_load_n(&g_view.toast_bad, __ATOMIC_ACQUIRE))
+            return;
+        param.overwrite_draw_priority = 6; /* above the game, as the strip */
+        s_toast_page = plugin->PageOpen("vjo_page_toast", param);
+        if (!s_toast_page) {
+            vjo_log("toast page failed to open (an old vitajpoverlay.rco?)");
+            __atomic_store_n(&g_view.toast_bad, 1, __ATOMIC_RELEASE);
+            return;
+        }
+        s_toast = s_toast_page->FindChild("vjo_toast");
+        s_toast_img = s_toast_page->FindChild("vjo_toast_img");
+        if (s_toast)
+            s_toast->Hide(); /* shown once it is sized */
+        s_toast_seen = version - 1;
+    } else if (!want && s_toast_page) {
+        Plugin::PageCloseParam param;
+        param.fade = false;
+        plugin->PageClose("vjo_page_toast", param);
+        s_toast_page = NULL;
+        s_toast = s_toast_img = NULL;
+        return;
+    }
+    if (!s_toast_page || version == s_toast_seen)
+        return;
+    s_toast_seen = version;
+    if (!s_toast || !s_toast_img || !vjo_vn_show(s_toast_img, text, TOAST_PX, 420, 40, 0, &w, &h)) {
+        if (s_toast)
+            s_toast->Hide();
+        return;
+    }
+    bw = w + 2.0f * TOAST_PAD;
+    bh = h + 2.0f * TOAST_PAD;
+    s_toast->SetSize(bw, bh, 0.0f);
+    s_toast->SetPos(-SCREEN_W / 2.0f + bw / 2.0f + TOAST_MARGIN, SCREEN_H / 2.0f - bh / 2.0f - TOAST_MARGIN, 0.0f);
+    s_toast->Show();
+}

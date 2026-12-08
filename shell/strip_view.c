@@ -67,3 +67,18 @@ void vjo_strip_show_readings(VjoArena *scratch, const VjoEntryList *words)
     bump();
     vjo_view_unlock();
 }
+
+/* The mode label (the control thread; strip.cpp draws it). */
+void vjo_toast_show(const char *text)
+{
+    size_t n = sceClibStrnlen(text, sizeof(g_view.toast_text) - 1);
+    if (n == sizeof(g_view.toast_text) - 1)
+        while (n && ((uint8_t)text[n] & 0xC0) == 0x80)
+            n--;
+    vjo_view_lock();
+    sceClibMemcpy(g_view.toast_text, text, n);
+    g_view.toast_text[n] = '\0';
+    g_view.toast_version++;
+    vjo_view_unlock();
+    __atomic_store_n(&g_view.toast_on, n > 0, __ATOMIC_RELEASE);
+}

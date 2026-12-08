@@ -126,6 +126,17 @@
         </busyindicator>
       </plane>
     </page>
+
+    <!-- the mode label in the top left corner while the subtitle button changes the
+         mode (strip.cpp, vjo_toast_frame): a picture of its text, sized from code -->
+    <page id="vjo_page_toast">
+      <plane style="vjo_style_strip" id="vjo_toast">
+        <layout_hint size="240, 30" pos="-352, 250" />
+        <plane style="vjo_style_image" id="vjo_toast_img">
+          <layout_hint size="2, 2" />
+        </plane>
+      </plane>
+    </page>
   </pagetable>
 
   <templatetable>

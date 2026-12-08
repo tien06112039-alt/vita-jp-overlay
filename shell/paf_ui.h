@@ -95,4 +95,8 @@ void vjo_vn_tile_geom(int i, float *top, float *h);
 void vjo_strip_frame(paf::Plugin *plugin, int want, unsigned version);
 int vjo_strip_is_open(void);
 
+/* strip.cpp: the mode label in the top left corner, drawn from VjoView.toast_*. */
+void vjo_toast_frame(paf::Plugin *plugin, int want, unsigned version, const char *text);
+int vjo_toast_is_open(void);
+
 #endif
