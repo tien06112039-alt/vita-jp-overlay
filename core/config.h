@@ -51,6 +51,7 @@ typedef struct {
     int modes[3];             /* the subtitle button cycles these: 1 auto, 2 panel, 3 tap-to-strip */
     int n_modes;
     int tap_hold_ms;          /* mode 3: how long a result stays in the strip (0 = until the next tap) */
+    int long_press_ms;        /* a long press of the subtitle button = mode 3 on / off (0 = off, else 300..3000) */
     char log_host[64];        /* "" = UDP log off */
     int log_file;             /* 0/1 */
     int history;              /* 0/1: append each translation to ux0:data/VitaJPOverlay/history.txt */
