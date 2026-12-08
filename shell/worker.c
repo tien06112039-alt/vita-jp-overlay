@@ -376,7 +376,7 @@ static void start_job(const char *why, int lookup)
     vjo_net_cancel_clear(&net_cancel);
     if (view_job_text) { /* its arena may be the new job's */
         view_job_text = 0;
-        view_publish(1, NULL, "Recognizing…", 0);
+        view_publish(1, NULL, "", 0); /* the panel waits without a text */
     }
     job_done = 0;
     job_text_ready = 0;
@@ -384,7 +384,7 @@ static void start_job(const char *why, int lookup)
     job_started_us = now_us();
     __sync_synchronize();
     sceKernelSetEventFlag(net_evf, NET_EV_JOB);
-    if (subtitles || job_for_strip)
+    if (subtitles) /* a tap's job (mode 3) shows no spinner, only its translation */
         vjo_strip_set_busy(1);
 }
 
@@ -481,7 +481,7 @@ static void open_overlay(void)
             : !cache_ok || active < 0 ? "no background result"
                                       : "screen changed since the background result",
             st.stable, st.quiet);
-    view_publish(1, NULL, "Recognizing…", 0);
+    view_publish(1, NULL, "", 0); /* the panel waits without a text */
     view_waiting = 1;
     if (job_running) {
         ov = OV_OPEN_OLD_JOB; /* a cancelled one is followed by a new one */
@@ -648,7 +648,7 @@ static void on_job_text(void)
     if (job_cancelled)
         return; /* for an earlier screen */
     vjo_log("subtitle text ready in %d ms", (int)((now_us() - job_started_us) / 1000));
-    if ((subtitles || job_for_strip) && sentence) {
+    if (subtitles && sentence) {
         /* the same text again: its translation stays, no flash of English */
         const char *vi = job_same_text && active >= 0 ? cache_data[active].list.translation : NULL;
         vjo_strip_show(vi ? vi : sentence, VJO_STRIP_SENTENCE, 1);
@@ -664,7 +664,7 @@ static void on_job_text(void)
             job_text_list.entries = NULL;
             job_text_list.n_entries = 0;
             job_text_list.translation = NULL;
-            view_publish(1, &job_text_list, "Translating…", 0);
+            view_publish(1, &job_text_list, " ", 0); /* not empty: that would say "No text found." */
             view_job_text = 1;
         }
     }
@@ -800,7 +800,7 @@ static void tap_translate(void)
         strip_hold_until = cfg.tap_hold_ms > 0 ? now_us() + TAP_HOLD_US : 0;
         return;
     }
-    vjo_strip_show("Đang dịch…", VJO_STRIP_STATUS, 1);
+    vjo_strip_show("", VJO_STRIP_SENTENCE, 0); /* the last one goes; the new translation comes alone */
     job_for_strip = 1;
     start_job("tap, strip", vjo_config_api_key(&cfg)[0] && now_us() >= dict_backoff.until);
 }
